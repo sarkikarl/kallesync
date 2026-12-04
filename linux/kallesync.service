@@ -1,0 +1,21 @@
+[Unit]
+Description=KalleSync Backend
+After=network-online.target
+Wants=network-online.target
+StartLimitBurst=5
+StartLimitIntervalSec=60
+
+[Service]
+Type=simple
+WorkingDirectory=/home/karl/nsaStorage/KalleSync/KalleSync-TelleConfigured
+ExecStartPre=/sbin/modprobe snd-aloop
+ExecStart=/home/karl/nsaStorage/KalleSync/KalleSync-TelleConfigured/kallesync
+Group=kallesync
+Restart=on-failure
+RestartSec=5
+
+# Cleanup stale socket on stop
+ExecStopPost=/bin/rm -f /var/lib/kallesync/audio.sock
+
+[Install]
+WantedBy=multi-user.target

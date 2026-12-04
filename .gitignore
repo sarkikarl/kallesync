@@ -1,0 +1,53 @@
+# ---- Secrets / machine-specific runtime files (NEVER commit) ----
+auth.key
+*.key
+server_keys.dat
+settings.kalle
+.env
+
+# ---- Compiled binaries (Linux) ----
+linux/kallesync
+linux/userside/audio
+linux/userside/audioShare
+linux/userside/launch
+linux/setup_auth
+archive/chacha20testingold/chacha20/server
+*.o
+*.a
+*.so
+*.out
+
+# ---- Visual Studio (Windows) ----
+.vs/
+x64/
+Win32/
+Debug/
+Release/
+*.vcxproj.user
+*.user
+*.suo
+*.pdb
+*.ilk
+*.obj
+*.exe
+*.dll
+*.lib
+*.exp
+*.idb
+*.ipch
+*.aps
+*.tlog
+*.recipe
+*.log
+
+# ---- Build directories ----
+build/
+out/
+
+# ---- Editor / tool settings (local to each machine) ----
+.vscode/
+.claude/
+.idea/
+*.swp
+*~
+.DS_Store

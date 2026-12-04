@@ -1,0 +1,1 @@
+sudo ufw allow from 192.168.1.101 to any port 54053:54060 proto udp
