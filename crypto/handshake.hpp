@@ -11,7 +11,7 @@
 //  send HandshakeChallenge →
 //                    ← HandshakeResponse (HMAC + encrypted creds)
 //  verify HMAC
-//  decrypt creds, PAM auth, start GDM session, wait for DISPLAY
+//  decrypt creds, PAM auth, start GDM session, wait for the desktop session
 //  send HandshakeConfig →             check auth_ok + login_ok
 //  done                               done
 //

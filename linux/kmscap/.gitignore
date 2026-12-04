@@ -1,1 +1,25 @@
+# Build directories: cmake -B build, the presets (build/debug, build/release),
+# and the client built on its own (cmake -S client -B build-client)
 build/
+build-*/
+out/
+
+# Binaries and CMake files from a build run inside the source folder (cmake .)
+/kmscap
+/kmscap_tests
+/client/kmscap-client
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+CTestTestfile.cmake
+install_manifest.txt
+compile_commands.json
+Makefile
+build.ninja
+.ninja_deps
+.ninja_log
+Testing/
+kallesync/
+*.o
+*.a
+*.so

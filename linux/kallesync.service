@@ -1,15 +1,17 @@
 [Unit]
 Description=KalleSync Backend
-After=network-online.target
-Wants=network-online.target
+After=network-online.target kmscap.service
+Wants=network-online.target kmscap.service
 StartLimitBurst=5
 StartLimitIntervalSec=60
 
 [Service]
 Type=simple
-WorkingDirectory=/home/karl/nsaStorage/KalleSync/KalleSync-TelleConfigured
+# install.sh replaces @INSTALL_DIR@ with the linux/ folder it runs from
+# (kallesync and auth.key are read from there)
+WorkingDirectory=@INSTALL_DIR@
 ExecStartPre=/sbin/modprobe snd-aloop
-ExecStart=/home/karl/nsaStorage/KalleSync/KalleSync-TelleConfigured/kallesync
+ExecStart=@INSTALL_DIR@/kallesync
 Group=kallesync
 Restart=on-failure
 RestartSec=5

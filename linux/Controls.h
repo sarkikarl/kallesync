@@ -1,264 +1,177 @@
 #pragma once
-#include <X11/Xlib.h>
-#include <X11/Xatom.h>
-#include <X11/extensions/Xfixes.h>
 #include <iostream>
 #include <cstring>
 #include <fcntl.h>
 #include <unistd.h>
+#include <sys/ioctl.h>
 #include <linux/input.h>
 #include <linux/uinput.h>
-#include <sys/time.h>
-#include <vector>
 #include <string>
 #include <cstdint>
 #include "protocol.h"
 
-class MouseTracker {
-private:
-    Display* display;
-    Window root;
-    bool valid;
+// Coordinate space of the mouse positions Windows sends: windows/kbm.cpp scales the cursor
+// position inside the viewport to g_config->linuxWidth x linuxHeight, which windows/config.cpp
+// fixes at 1920x1080. Keep these equal to those. The compositor stretches this range over the
+// real screen, so the Linux resolution itself does not matter.
+constexpr int kPointerWidth  = 1920;
+constexpr int kPointerHeight = 1080;
 
-public:
-    MouseTracker() : display(nullptr), root(0), valid(false) {}
-
-    bool init() {
-        if (valid) return true;
-        display = XOpenDisplay(nullptr);
-        if (!display) {
-            std::cerr << "MouseTracker: Cannot open display (DISPLAY not set?)" << std::endl;
-            return false;
-        }
-        root = DefaultRootWindow(display);
-        valid = true;
-        return true;
-    }
-    
-    ~MouseTracker() {
-        if (display) {
-            XCloseDisplay(display);
-        }
-    }
-    
-    bool isValid() const { return valid; }
-
-    std::pair<int, int> getMousePosition() {
-        if (!valid) return std::make_pair(-1, -1);
-        Window root_return, child_return;
-        int root_x, root_y, win_x, win_y;
-        unsigned int mask_return;
-
-        Bool result = XQueryPointer(display, root, &root_return, &child_return,
-                                   &root_x, &root_y, &win_x, &win_y, &mask_return);
-
-        if (result) {
-            return std::make_pair(root_x, root_y);
-        }
-        return std::make_pair(-1, -1);
-    }
-
-    CursorInfo getCursorInfo() {
-        CursorInfo info = {};
-        if (!valid) return info;
-        XFixesCursorImage* cursor = XFixesGetCursorImage(display);
-        if (cursor) {
-            info.serial = cursor->cursor_serial;
-            info.width = cursor->width;
-            info.height = cursor->height;
-            info.xhot = cursor->xhot;
-            info.yhot = cursor->yhot;
-            memcpy(info.pixels, cursor->pixels, cursor->width * cursor->height);
-            XFree(cursor);
-        }
-        return info;
-    }
-};
-
-// Simple single device approach - like your original but fixed
+// Keyboard and mouse input through /dev/uinput. No X11: works under Xorg and Wayland alike.
+//
+// Two virtual devices:
+//  - a keyboard (key codes 1-255; Windows already sends Linux KEY_ codes)
+//  - an absolute pointer, like a virtual machine's USB tablet: X/Y position, 5 buttons, wheel.
+// They are separate because a single device with every key code plus absolute axes looks like a
+// drawing tablet or touchscreen to udev/libinput (the key codes include BTN_TOOL_PEN and
+// BTN_TOUCH), and its pointer would not move.
 class InputDevice {
 private:
-    int fd;
+    int kbd;  // keyboard device fd, -1 if unavailable
+    int ptr;  // pointer device fd, -1 if unavailable
 
-public:
-    InputDevice() {
-        fd = open("/dev/uinput", O_WRONLY | O_NONBLOCK);
-        if (fd < 0) {
-            std::cerr << "Failed to open /dev/uinput" << std::endl;
-            return;
-        }
+    static input_event event(uint16_t type, uint16_t code, int32_t value) {
+        input_event ev;
+        memset(&ev, 0, sizeof(ev));  // the kernel stamps the time itself
+        ev.type  = type;
+        ev.code  = code;
+        ev.value = value;
+        return ev;
+    }
 
-        // Enable events
-        ioctl(fd, UI_SET_EVBIT, EV_KEY);
-        ioctl(fd, UI_SET_EVBIT, EV_REL);
-        ioctl(fd, UI_SET_EVBIT, EV_SYN);
-        
-        // Enable relative mouse movement
-        ioctl(fd, UI_SET_RELBIT, REL_X);
-        ioctl(fd, UI_SET_RELBIT, REL_Y);
-        ioctl(fd, UI_SET_RELBIT, REL_WHEEL);
-        
-        // Enable mouse buttons
-        ioctl(fd, UI_SET_KEYBIT, BTN_LEFT);
-        ioctl(fd, UI_SET_KEYBIT, BTN_RIGHT);
-        ioctl(fd, UI_SET_KEYBIT, BTN_MIDDLE);
-        
-        // Enable all keyboard keys
-        for (int i = 0; i < KEY_MAX; i++) {
-            ioctl(fd, UI_SET_KEYBIT, i);
-        }
+    // Writes the events plus SYN_REPORT in one go, so they arrive as one input frame.
+    static void emit(int fd, const input_event* evs, size_t count) {
+        if (fd < 0) return;
+        input_event buf[4];
+        memcpy(buf, evs, count * sizeof(input_event));
+        buf[count] = event(EV_SYN, SYN_REPORT, 0);
+        ssize_t written = write(fd, buf, (count + 1) * sizeof(input_event));
+        (void)written;
+    }
 
-        // Set up device
+    // Registers the device described by the UI_SET_* calls already made on fd. Closes fd and
+    // sets it to -1 on failure.
+    static void create(int& fd, const char* name, uint16_t product) {
+        if (fd < 0) return;
         struct uinput_setup usetup;
         memset(&usetup, 0, sizeof(usetup));
         usetup.id.bustype = BUS_USB;
-        usetup.id.vendor = 0x1234;
-        usetup.id.product = 0x5678;
-        strcpy(usetup.name, "Virtual Input Device Fixed");
+        usetup.id.vendor  = 0x1234;
+        usetup.id.product = product;
+        strncpy(usetup.name, name, UINPUT_MAX_NAME_SIZE - 1);
 
-        if (ioctl(fd, UI_DEV_SETUP, &usetup) < 0) {
-            std::cerr << "Failed to setup device" << std::endl;
+        if (ioctl(fd, UI_DEV_SETUP, &usetup) < 0 || ioctl(fd, UI_DEV_CREATE) < 0) {
+            std::cerr << "Failed to create " << name << " (uinput)" << std::endl;
             close(fd);
             fd = -1;
-            return;
         }
-        
-        if (ioctl(fd, UI_DEV_CREATE) < 0) {
-            std::cerr << "Failed to create device" << std::endl;
-            close(fd);
-            fd = -1;
-            return;
+    }
+
+public:
+    InputDevice() {
+        kbd = open("/dev/uinput", O_WRONLY | O_NONBLOCK);
+        ptr = open("/dev/uinput", O_WRONLY | O_NONBLOCK);
+        if (kbd < 0 || ptr < 0) {
+            std::cerr << "Failed to open /dev/uinput" << std::endl;
         }
 
-        std::cout << "Virtual input device created successfully" << std::endl;
-        sleep(1);
+        // Keyboard: keyboard keys only (codes 256 and up are mouse/joystick/tablet buttons)
+        if (kbd >= 0) {
+            ioctl(kbd, UI_SET_EVBIT, EV_KEY);
+            ioctl(kbd, UI_SET_EVBIT, EV_SYN);
+            for (int code = KEY_ESC; code <= 255; code++) {
+                ioctl(kbd, UI_SET_KEYBIT, code);
+            }
+            create(kbd, "KalleSync Keyboard", 0x5678);
+        }
+
+        // Pointer: absolute X/Y in Windows' coordinate space, 5 buttons, scroll wheel
+        if (ptr >= 0) {
+            ioctl(ptr, UI_SET_EVBIT, EV_KEY);
+            ioctl(ptr, UI_SET_EVBIT, EV_REL);
+            ioctl(ptr, UI_SET_EVBIT, EV_ABS);
+            ioctl(ptr, UI_SET_EVBIT, EV_SYN);
+
+            ioctl(ptr, UI_SET_KEYBIT, BTN_LEFT);
+            ioctl(ptr, UI_SET_KEYBIT, BTN_RIGHT);
+            ioctl(ptr, UI_SET_KEYBIT, BTN_MIDDLE);
+            ioctl(ptr, UI_SET_KEYBIT, BTN_SIDE);   // back
+            ioctl(ptr, UI_SET_KEYBIT, BTN_EXTRA);  // forward
+
+            ioctl(ptr, UI_SET_RELBIT, REL_WHEEL);
+
+            ioctl(ptr, UI_SET_ABSBIT, ABS_X);
+            ioctl(ptr, UI_SET_ABSBIT, ABS_Y);
+            struct uinput_abs_setup abs;
+            memset(&abs, 0, sizeof(abs));
+            abs.code = ABS_X;
+            abs.absinfo.minimum = 0;
+            abs.absinfo.maximum = kPointerWidth - 1;
+            ioctl(ptr, UI_ABS_SETUP, &abs);
+            abs.code = ABS_Y;
+            abs.absinfo.maximum = kPointerHeight - 1;
+            ioctl(ptr, UI_ABS_SETUP, &abs);
+
+            create(ptr, "KalleSync Pointer", 0x5679);
+        }
+
+        if (kbd >= 0 && ptr >= 0) {
+            std::cout << "Virtual keyboard and pointer created successfully" << std::endl;
+        }
+        sleep(1);  // give udev and the compositor time to pick the devices up
     }
 
     ~InputDevice() {
-        if (fd >= 0) {
-            ioctl(fd, UI_DEV_DESTROY);
-            close(fd);
+        for (int fd : {kbd, ptr}) {
+            if (fd >= 0) {
+                ioctl(fd, UI_DEV_DESTROY);
+                close(fd);
+            }
         }
     }
 
+    // keyCode: a Linux KEY_ code (Windows maps its key codes before sending)
     void sendKey(int keyCode, bool isDown) {
-        if (fd < 0) return;
-        
-        struct input_event ev;
-        memset(&ev, 0, sizeof(ev));
-        gettimeofday(&ev.time, NULL);
-        ev.type = EV_KEY;
-        ev.code = keyCode;
-        ev.value = isDown ? 1 : 0;
-        write(fd, &ev, sizeof(ev));
-        
-        // Sync
-        memset(&ev, 0, sizeof(ev));
-        gettimeofday(&ev.time, NULL);
-        ev.type = EV_SYN;
-        ev.code = SYN_REPORT;
-        ev.value = 0;
-        write(fd, &ev, sizeof(ev));
+        if (keyCode < KEY_ESC || keyCode > 255) return;  // 0 is KEY_RESERVED
+        input_event ev = event(EV_KEY, (uint16_t)keyCode, isDown ? 1 : 0);
+        emit(kbd, &ev, 1);
     }
-    
+
+    // button: 1 left, 2 middle, 3 right, 4 back (Windows XBUTTON1), 5 forward (XBUTTON2)
     void sendMouseButton(int button, bool isDown) {
-        if (fd < 0) return;
-        
-        struct input_event ev;
-        memset(&ev, 0, sizeof(ev));
-        gettimeofday(&ev.time, NULL);
-        ev.type = EV_KEY;
-        
+        uint16_t code;
         switch (button) {
-            case 1: ev.code = BTN_LEFT; break;
-            case 2: ev.code = BTN_MIDDLE; break;
-            case 3: ev.code = BTN_RIGHT; break;
+            case 1: code = BTN_LEFT;   break;
+            case 2: code = BTN_MIDDLE; break;
+            case 3: code = BTN_RIGHT;  break;
+            case 4: code = BTN_SIDE;   break;
+            case 5: code = BTN_EXTRA;  break;
             default: return;
         }
-        
-        ev.value = isDown ? 1 : 0;
-        write(fd, &ev, sizeof(ev));
-        
-        // Sync
-        memset(&ev, 0, sizeof(ev));
-        gettimeofday(&ev.time, NULL);
-        ev.type = EV_SYN;
-        ev.code = SYN_REPORT;
-        ev.value = 0;
-        write(fd, &ev, sizeof(ev));
+        input_event ev = event(EV_KEY, code, isDown ? 1 : 0);
+        emit(ptr, &ev, 1);
     }
-    
-    void moveMouseRelative(int deltaX, int deltaY) {
-        if (fd < 0) return;
-        
-        struct input_event ev;
-        
-        // X movement
-        memset(&ev, 0, sizeof(ev));
-        gettimeofday(&ev.time, NULL);
-        ev.type = EV_REL;
-        ev.code = REL_X;
-        ev.value = deltaX;
-        write(fd, &ev, sizeof(ev));
-        
-        // Y movement
-        memset(&ev, 0, sizeof(ev));
-        gettimeofday(&ev.time, NULL);
-        ev.type = EV_REL;
-        ev.code = REL_Y;
-        ev.value = deltaY;
-        write(fd, &ev, sizeof(ev));
-        
-        // Sync
-        memset(&ev, 0, sizeof(ev));
-        gettimeofday(&ev.time, NULL);
-        ev.type = EV_SYN;
-        ev.code = SYN_REPORT;
-        ev.value = 0;
-        write(fd, &ev, sizeof(ev));
+
+    // Moves the pointer to (x, y) in the kPointerWidth x kPointerHeight space
+    void moveMouseAbsolute(int x, int y) {
+        if (x < 0) x = 0;
+        if (y < 0) y = 0;
+        if (x > kPointerWidth - 1)  x = kPointerWidth - 1;
+        if (y > kPointerHeight - 1) y = kPointerHeight - 1;
+        input_event evs[2] = { event(EV_ABS, ABS_X, x), event(EV_ABS, ABS_Y, y) };
+        emit(ptr, evs, 2);
     }
-    
-    // Achieve absolute positioning using relative movement
-    void setMousePosition(int targetX, int targetY, MouseTracker& tracker) {
-        auto currentPos = tracker.getMousePosition();
-        if (currentPos.first == -1 || currentPos.second == -1) {
-            std::cerr << "Could not get current mouse position" << std::endl;
-            return;
-        }
-        
-        int deltaX = targetX - currentPos.first;
-        int deltaY = targetY - currentPos.second;
-        
-        moveMouseRelative(deltaX, deltaY);
-    }
-    
-    // Scroll wheel function
+
+    // Scroll wheel: positive scrolls up, negative scrolls down (in notches)
     void scrollWheel(int16_t scrollAmount) {
-        if (fd < 0) return;
-        
-        struct input_event ev;
-        memset(&ev, 0, sizeof(ev));
-        gettimeofday(&ev.time, NULL);
-        ev.type = EV_REL;
-        ev.code = REL_WHEEL;
-        ev.value = scrollAmount;  // Positive values scroll up, negative scroll down
-        write(fd, &ev, sizeof(ev));
-        
-        // Sync
-        memset(&ev, 0, sizeof(ev));
-        gettimeofday(&ev.time, NULL);
-        ev.type = EV_SYN;
-        ev.code = SYN_REPORT;
-        ev.value = 0;
-        write(fd, &ev, sizeof(ev));
+        if (scrollAmount == 0) return;
+        input_event ev = event(EV_REL, REL_WHEEL, scrollAmount);
+        emit(ptr, &ev, 1);
     }
 };
 
-// Alternative approach - back to your original style but working
 InputDevice* getInputDevice();
 void sendMouseButtons(int button, bool isDown);
-void moveMouse(int x, int y);  // This will use relative movement to achieve absolute positioning
+void moveMouse(int x, int y);  // absolute position, in Windows' 1920x1080 coordinate space
 void sendKeys(int keyCode, bool isDown);
-void scrollWheel(int16_t scrollAmount);  // New function for scrolling
-std::string getClipboardText();
-CursorInfo getPointerInfo();
+void scrollWheel(int16_t scrollAmount);

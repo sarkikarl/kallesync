@@ -6,7 +6,6 @@ Filename format: `NNN-short-name.md`. When an issue is done, delete the file or 
 | # | Issue | Area | Priority |
 |---|---|---|---|
 | 001 | [Hard-coded IP addresses, ports and resolution](001-hardcoded-ip-addresses.md) | both | high |
-| 002 | [systemd service has a hard-coded personal path](002-systemd-service-hardcoded-path.md) | linux | high |
 | 003 | [Move duplicated code into shared/](003-deduplicate-shared-code.md) | both | medium |
 | 004 | [crypto/ exists twice (root + linux/crypto)](004-crypto-folder-duplicated.md) | both | medium |
 | 005 | [Replace compile.sh / .vcxproj with CMake](005-cmake-build.md) | build | medium |

@@ -1,0 +1,16 @@
+# kmscap: the screen capture server KalleSync gets its frames from. Installed by install.sh.
+# It runs as root, so it needs no file capability, and listens on /run/kmscap/kmscap.sock,
+# which only root (KalleSync) can open. kmscap is GPL-3.0 (linux/kmscap); KalleSync only
+# talks to it over that socket.
+[Unit]
+Description=kmscap screen capture server (for KalleSync)
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/kmscap --socket /run/kmscap/kmscap.sock
+RuntimeDirectory=kmscap
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

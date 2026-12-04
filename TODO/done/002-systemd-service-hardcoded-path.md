@@ -15,3 +15,6 @@ ExecStart=/home/karl/nsaStorage/KalleSync/KalleSync-TelleConfigured/kallesync
 ## Proposed fix
 - Make the unit a template with an `@INSTALL_DIR@` placeholder and have `install.sh` fill it in with `sed` (it already knows `SCRIPT_DIR`).
 - Or install to fixed paths: `/usr/local/bin/kallesync` and `/etc/kallesync/auth.key`.
+
+## Done
+Fixed: `kallesync.service` now has an `@INSTALL_DIR@` placeholder that `install.sh` fills in with the folder it runs from.

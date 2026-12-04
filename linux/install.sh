@@ -1,105 +1,3 @@
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 #!/bin/bash
 set -e
 
@@ -110,8 +8,11 @@ fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SERVICE_FILE="$SCRIPT_DIR/kallesync.service"
+KMSCAP_SERVICE_FILE="$SCRIPT_DIR/kmscap.service"
 BINARY="$SCRIPT_DIR/kallesync"
 USERSIDE_AUDIO="$SCRIPT_DIR/userside/audio"
+KMSCAP_BUILD="$SCRIPT_DIR/kmscap/build"
+KMSCAP_BIN="/usr/local/bin/kmscap"
 GROUP_NAME="kallesync"
 SHARED_DIR="/var/lib/kallesync"
 
@@ -171,18 +72,47 @@ if [ -f "$USERSIDE_AUDIO" ]; then
 fi
 
 # ============================================================================
-# 6. Install and enable the systemd service
+# 6. Install kmscap, the screen capture server (built by ./compile.sh).
+#    It runs as root through kmscap.service, so it needs no setcap.
 # ============================================================================
-cp "$SERVICE_FILE" /etc/systemd/system/kallesync.service
+if [ -x "$KMSCAP_BUILD/kmscap" ]; then
+    install -m 0755 "$KMSCAP_BUILD/kmscap" "$KMSCAP_BIN"
+    if [ -x "$KMSCAP_BUILD/client/kmscap-client" ]; then
+        install -m 0755 "$KMSCAP_BUILD/client/kmscap-client" /usr/local/bin/kmscap-client
+    fi
+    echo "[install] Installed kmscap to $KMSCAP_BIN"
+elif [ -x "$KMSCAP_BIN" ]; then
+    echo "[install] kmscap not built here; using the existing $KMSCAP_BIN"
+else
+    echo "[install] Warning: kmscap not found — run ./compile.sh first. Screen capture will not work."
+fi
+
+# ============================================================================
+# 7. Install and enable the systemd services
+# ============================================================================
+# kallesync.service: fill in this folder's path (the binary and auth.key live here)
+INSTALL_DIR_ESCAPED=$(printf '%s' "$SCRIPT_DIR" | sed 's/[&|\\]/\\&/g')
+sed "s|@INSTALL_DIR@|$INSTALL_DIR_ESCAPED|g" "$SERVICE_FILE" > /etc/systemd/system/kallesync.service
+cp "$KMSCAP_SERVICE_FILE" /etc/systemd/system/kmscap.service
 systemctl daemon-reload
+
 systemctl enable kallesync.service
-echo "[install] Installed and enabled kallesync.service"
+echo "[install] Installed and enabled kallesync.service (runs $BINARY)"
+
+if [ -x "$KMSCAP_BIN" ]; then
+    systemctl enable kmscap.service
+    systemctl restart kmscap.service   # (re)start with the binary just installed
+    echo "[install] Installed, enabled and started kmscap.service"
+else
+    echo "[install] Installed kmscap.service, but did not enable it: $KMSCAP_BIN is missing"
+fi
 
 echo ""
 echo "=== Install complete ==="
 echo ""
-echo "  Backend service: sudo systemctl start kallesync"
+echo "  Backend service: sudo systemctl start kallesync   (starts kmscap.service too)"
 echo "  Frontend/audio:  $SCRIPT_DIR/userside/audio"
+echo "  Check capture:   sudo kmscap-client --socket /run/kmscap/kmscap.sock --list"
 echo ""
 echo "  NOTE: Log out and back in for group membership to take effect,"
 echo "        or run: newgrp $GROUP_NAME"

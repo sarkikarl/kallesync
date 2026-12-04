@@ -7,18 +7,6 @@ echo "=== Setting up VS Code IntelliSense ==="
 # Create .vscode directory if it doesn't exist
 mkdir -p .vscode
 
-# Get GTKmm include paths from pkg-config
-GTKMM_CFLAGS=$(pkg-config --cflags gtkmm-3.0 2>/dev/null)
-
-if [ -z "$GTKMM_CFLAGS" ]; then
-    echo "Warning: gtkmm-3.0 not found via pkg-config"
-    echo "Installing may be required: sudo apt install libgtkmm-3.0-dev"
-    INCLUDE_PATHS=""
-else
-    # Extract -I paths and format them for JSON
-    INCLUDE_PATHS=$(echo "$GTKMM_CFLAGS" | tr ' ' '\n' | grep '^-I' | sed 's/-I/                "/' | sed 's/$/",/')
-fi
-
 # Write c_cpp_properties.json
 cat > .vscode/c_cpp_properties.json << EOF
 {
@@ -27,7 +15,7 @@ cat > .vscode/c_cpp_properties.json << EOF
             "name": "Linux",
             "includePath": [
                 "\${workspaceFolder}/**",
-$INCLUDE_PATHS
+                "\${workspaceFolder}/kmscap/protocol",
                 "/usr/include"
             ],
             "defines": [],

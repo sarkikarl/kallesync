@@ -1,15 +1,14 @@
 #!/bin/bash
 
-# Updated compile script for KalleSync Linux - Pure Binary Version
-# This script should work without changes for the binary networking system
+# Build script for the KalleSync Linux backend. Run it from inside linux/.
+# Builds kallesync, the userside audio bridge, and kmscap (the screen capture server).
 
-# Get the compiler and linker flags for GTKmm (if you're using the UI version)
-# For command-line only version, you can remove GTKmm dependencies
-CFLAGS=$(pkg-config --cflags gtkmm-3.0 2>/dev/null || echo "")
-LIBS=$(pkg-config --libs gtkmm-3.0 2>/dev/null || echo "")
+# Libraries needed
+LIBS="-lasound -lpthread -lturbojpeg -lpam"
 
-# Additional libraries needed
-LIBS="$LIBS -lX11 -lXext -lasound -lpthread -lturbojpeg -lXfixes -lpam"
+# kmscap capture talks to the kmscap server over its socket and needs only kmscap's MIT
+# protocol headers. Never add kmscap/src (the GPL server) to the include path.
+CFLAGS="-Ikmscap/protocol"
 
 # Source files to compile (excluding headers)    chmod +x compile.sh
 SOURCE_FILES=(
@@ -28,6 +27,7 @@ SOURCE_FILES=(
     "audio.cpp"
     "session.cpp"
     "launcher.cpp"
+    "kmscapture/kmscapture.cpp" # screen capture through the kmscap server
 )
 
 # Optional files (if you want to keep UI support)
@@ -66,8 +66,8 @@ if [ $? -eq 0 ]; then
     echo ""
     echo "Features enabled:"
     echo "  ✓ Pure binary networking (no string truncation)"
-    echo "  ✓ RGB screen capture (3 bytes per pixel)"
-    echo "  ✓ Binary input simulation"
+    echo "  ✓ Screen capture through kmscap (KMS/DRM)"
+    echo "  ✓ Keyboard and mouse through uinput"
     echo "  ✓ Length-prefixed protocol"
     echo ""
     echo "Run with: ./kallesync"
@@ -94,4 +94,19 @@ if [ $? -eq 0 ]; then
     echo "Audio bridge: userside/audio"
 else
     echo "Warning: userside/audio failed to build — audio capture will not work"
+fi
+
+# ============================================================================
+# Build kmscap, the screen capture server (GPL-3.0, in kmscap/). KalleSync only
+# talks to it over its socket. sudo ./install.sh installs it and kmscap.service.
+# ============================================================================
+echo ""
+echo "=== Building kmscap ==="
+if ! command -v cmake > /dev/null 2>&1; then
+    echo "Warning: cmake not found — kmscap not built, screen capture will not work (see README)"
+elif cmake -S kmscap -B kmscap/build -DCMAKE_BUILD_TYPE=Release -DKMSCAP_BUILD_TESTS=OFF > /dev/null &&
+     cmake --build kmscap/build -j"$(nproc)" > /dev/null; then
+    echo "kmscap: kmscap/build/kmscap (install it with: sudo ./install.sh)"
+else
+    echo "Warning: kmscap failed to build — screen capture will not work (see README for its packages)"
 fi

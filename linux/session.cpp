@@ -195,15 +195,14 @@ static bool findUserSessionEnv(uid_t uid, SessionInfo& info) {
         pid_t pid = atoi(pidbuf);
         if (pid <= 0) continue;
 
-        std::string display, xauth, xdg_runtime, pulse;
-        bool has_display = readProcEnv(pid, "DISPLAY", display);
-        readProcEnv(pid, "XAUTHORITY", xauth);
-        readProcEnv(pid, "XDG_RUNTIME_DIR", xdg_runtime);
+        // The session is ready once the user's desktop shell runs with an XDG_RUNTIME_DIR
+        // (set by systemd-logind at login). That is all the audio bridge needs; screen
+        // capture (kmscap) and input (uinput) don't depend on the session.
+        std::string xdg_runtime, pulse;
+        bool has_runtime = readProcEnv(pid, "XDG_RUNTIME_DIR", xdg_runtime) && !xdg_runtime.empty();
         readProcEnv(pid, "PULSE_SERVER", pulse);
 
-        if (has_display) {
-            info.display      = display;
-            info.xauthority   = xauth;
+        if (has_runtime) {
             info.xdg_runtime  = xdg_runtime;
             info.pulse_server = pulse;
 
@@ -216,8 +215,8 @@ static bool findUserSessionEnv(uid_t uid, SessionInfo& info) {
                 }
             }
 
-            printf("Session: Found session — DISPLAY=%s XAUTHORITY=%s XDG=%s\n",
-                   display.c_str(), xauth.c_str(), xdg_runtime.c_str());
+            printf("Session: Found session — %s (pid %d), XDG_RUNTIME_DIR=%s\n",
+                   target, (int)pid, xdg_runtime.c_str());
             return true;
         }
     }
@@ -249,14 +248,10 @@ bool waitForSession(const char* username, SessionInfo& info, int timeout_sec) {
 }
 
 void applySessionEnv(const SessionInfo& info) {
-    if (!info.display.empty())
-        setenv("DISPLAY", info.display.c_str(), 1);
-    if (!info.xauthority.empty())
-        setenv("XAUTHORITY", info.xauthority.c_str(), 1);
     if (!info.xdg_runtime.empty())
         setenv("XDG_RUNTIME_DIR", info.xdg_runtime.c_str(), 1);
     if (!info.pulse_server.empty())
         setenv("PULSE_SERVER", info.pulse_server.c_str(), 1);
 
-    printf("Session: Environment applied — DISPLAY=%s\n", info.display.c_str());
+    printf("Session: Environment applied — XDG_RUNTIME_DIR=%s\n", info.xdg_runtime.c_str());
 }

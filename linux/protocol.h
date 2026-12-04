@@ -35,6 +35,8 @@ enum CtrlCmd : uint8_t {
 
 enum AppErr : uint8_t {
     AE_NONE      = 0,
+    // AE_DISPLAY: kmscap not reachable or it refused. AE_SHM: kmscap's frame buffers unusable.
+    // (The names are older than kmscap. Keep the values: Windows decodes them.)
     AE_DISPLAY   = 1,
     AE_SHM       = 2,
     AE_CAPTURE   = 3,
@@ -97,14 +99,6 @@ struct AudioInfo {
     int16_t  channels;
     int16_t  bits_per_sample;
     uint16_t sample_rate;
-};
-
-// Used by Controls.h — not sent over wire (reserved for future cursor streaming)
-struct CursorInfo {
-    uint32_t serial;
-    int32_t  width, height;
-    int32_t  xhot, yhot;
-    uint32_t pixels[24 * 24];
 };
 
 // Login credentials: sent by Windows after handshake (encrypted with telemKey)

@@ -6,5 +6,4 @@
 // Returns child PID, or -1 on failure.
 pid_t launchAudioBridge(uid_t uid, gid_t gid,
                         const char* xdg_runtime,
-                        const char* pulse_server,
-                        const char* display);
+                        const char* pulse_server);

@@ -17,6 +17,11 @@ archive/chacha20testingold/chacha20/server
 *.so
 *.out
 
+# ---- kmscap-client output (written to the folder it runs in) ----
+frame_network.jpg
+frame_viewer.jpg
+frame_lossless.ppm
+
 # ---- Visual Studio (Windows) ----
 .vs/
 x64/

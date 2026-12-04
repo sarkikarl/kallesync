@@ -3,32 +3,11 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <cstring>
-#include <X11/Xlib.h>
 #include <utility>
 #include <alsa/asoundlib.h>
 #include <iostream>
 #include <tuple>
 #include "protocol.h"
-
-std::tuple<uint16_t,uint16_t> getScreenResolution(){
-    Display* display = XOpenDisplay(nullptr);
-    
-    if (display == nullptr) {
-        return {0,0};  // Failed to open display
-    }
-    
-    // Get the default screen
-    int screen = DefaultScreen(display);
-    
-    // Get width and height
-    uint16_t x = DisplayWidth(display, screen);
-    uint16_t y = DisplayHeight(display, screen);
-    
-    // Close the display
-    XCloseDisplay(display);
-    
-    return {x, y};
-}
 
 AudioInfo getAudioDeviceInfo(const std::string& device) {
     AudioInfo info = {0, 0, 0};

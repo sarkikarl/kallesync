@@ -262,13 +262,12 @@ int main(int argc, char** argv) {
     udpServerCleanUp(handshakeServer);
     udpClientCleanup(handshakeClient);
 
-    printf("Session ready, DISPLAY=%s\n", g_sessionInfo.display.c_str());
+    printf("Session ready, XDG_RUNTIME_DIR=%s\n", g_sessionInfo.xdg_runtime.c_str());
 
     // Launch audio bridge as the logged-in user
     launchAudioBridge(g_sessionInfo.uid, g_sessionInfo.gid,
                       g_sessionInfo.xdg_runtime.c_str(),
-                      g_sessionInfo.pulse_server.c_str(),
-                      g_sessionInfo.display.c_str());
+                      g_sessionInfo.pulse_server.c_str());
 
     // --- Telemetry loop ---
     udpServer tServer = udpServerStart("any", g_config->toWin.kbmSendPort, 1024);
