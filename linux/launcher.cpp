@@ -6,6 +6,8 @@
 #include <cstring>
 #include <sys/types.h>
 #include <linux/limits.h>
+#include <pwd.h>
+#include <grp.h>
 
 pid_t launchAudioBridge(uid_t uid, gid_t gid,
                         const char* xdg_runtime,
@@ -36,8 +38,12 @@ pid_t launchAudioBridge(uid_t uid, gid_t gid,
             setenv("PULSE_SERVER", pulse_server, 1);
 
         // Drop to user privileges so PipeWire session is accessible
-        setgid(gid);
-        setuid(uid);
+        struct passwd* pw = getpwuid(uid);
+        if (!pw || initgroups(pw->pw_name, gid) != 0 ||
+            setgid(gid) != 0 || setuid(uid) != 0) {
+            perror("Launcher: drop privileges");
+            _exit(1);
+        }
         execl(bridge_path, bridge_path, nullptr);
         fprintf(stderr, "Launcher: execl failed: %s\n", bridge_path);
         _exit(1);
