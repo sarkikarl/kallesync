@@ -11,6 +11,7 @@ SERVICE_FILE="$SCRIPT_DIR/kallesync.service"
 KMSCAP_SERVICE_FILE="$SCRIPT_DIR/kmscap.service"
 BINARY="$SCRIPT_DIR/kallesync"
 USERSIDE_AUDIO="$SCRIPT_DIR/userside/audio"
+SETUP_AUTH="$SCRIPT_DIR/setup_auth"
 KMSCAP_BUILD="$SCRIPT_DIR/kmscap/build"
 KMSCAP_BIN="/usr/local/bin/kmscap"
 GROUP_NAME="kallesync"
@@ -55,21 +56,31 @@ if [ ! -f "$MODULES_CONF" ]; then
 fi
 
 # ============================================================================
-# 5. Check binaries exist
+# 5. Install the binaries (built by ./compile.sh) to the standard places, so
+#    the service doesn't depend on this clone:
+#      /usr/local/bin/kallesync              the backend
+#      /usr/local/libexec/kallesync/audio    audio bridge, run as the desktop
+#                                            user (group kallesync only)
+#      /usr/local/sbin/kallesync-setup-auth  sets the password (setup_auth)
 # ============================================================================
-if [ ! -f "$BINARY" ]; then
-    echo "[install] Warning: $BINARY not found — run ./compile.sh first"
-fi
-if [ ! -f "$USERSIDE_AUDIO" ]; then
-    echo "[install] Warning: $USERSIDE_AUDIO not found — run ./compile.sh first"
-fi
+BIN_INSTALLED="/usr/local/bin/kallesync"
+AUDIO_INSTALLED="/usr/local/libexec/kallesync/audio"
+SETUP_AUTH_INSTALLED="/usr/local/sbin/kallesync-setup-auth"
 
-# Set group on the userside audio binary so it can access the socket
-if [ -f "$USERSIDE_AUDIO" ]; then
-    chgrp "$GROUP_NAME" "$USERSIDE_AUDIO"
-    chmod 0750 "$USERSIDE_AUDIO"
-    echo "[install] Set $USERSIDE_AUDIO to group $GROUP_NAME"
-fi
+# install_bin SRC DEST MODE GROUP
+install_bin() {
+    if [ -f "$1" ]; then
+        install -D -m "$3" -o root -g "$4" "$1" "$2"
+        echo "[install] Installed $2"
+    elif [ -f "$2" ]; then
+        echo "[install] Warning: $1 not built; keeping the existing $2. Run ./compile.sh to update it"
+    else
+        echo "[install] Warning: $1 not found — run ./compile.sh first"
+    fi
+}
+install_bin "$BINARY"         "$BIN_INSTALLED"        0755 root
+install_bin "$USERSIDE_AUDIO" "$AUDIO_INSTALLED"      0750 "$GROUP_NAME"
+install_bin "$SETUP_AUTH"     "$SETUP_AUTH_INSTALLED" 0755 root
 
 # ============================================================================
 # 6. Install kmscap, the screen capture server (built by ./compile.sh).
@@ -97,7 +108,6 @@ CONF_DIR="/etc/kallesync"
 CONF_FILE="$CONF_DIR/kallesync.conf"
 KEY_FILE="$CONF_DIR/auth.key"
 CONF_TEMPLATE="$SCRIPT_DIR/kallesync.conf"
-SETUP_AUTH="$SCRIPT_DIR/setup_auth"
 OLD_SETTINGS="$SCRIPT_DIR/settings.kalle"
 OLD_KEY="$SCRIPT_DIR/auth.key"
 
@@ -144,31 +154,29 @@ elif [ -f "$OLD_KEY" ]; then
     install -m 0600 -o root -g root "$OLD_KEY" "$KEY_FILE"
     rm -f "$OLD_KEY"
     echo "[install] Moved $OLD_KEY to $KEY_FILE (root only, 0600)"
-elif [ -x "$SETUP_AUTH" ] && [ -t 0 ]; then
+elif [ -x "$SETUP_AUTH_INSTALLED" ] && [ -t 0 ]; then
     echo "[install] No auth key yet. Choose the password the Windows viewer will log in with."
     for attempt in 1 2 3; do
-        "$SETUP_AUTH" "$KEY_FILE" && break
+        "$SETUP_AUTH_INSTALLED" "$KEY_FILE" && break
     done
     if [ ! -f "$KEY_FILE" ]; then
-        echo "[install] Warning: no auth key created. Run later: sudo $SETUP_AUTH"
+        echo "[install] Warning: no auth key created. Run later: sudo kallesync-setup-auth"
     fi
-elif [ -x "$SETUP_AUTH" ]; then
-    echo "[install] Warning: no auth key, and no terminal to ask for the password. Run: sudo $SETUP_AUTH"
+elif [ -x "$SETUP_AUTH_INSTALLED" ]; then
+    echo "[install] Warning: no auth key, and no terminal to ask for the password. Run: sudo kallesync-setup-auth"
 else
-    echo "[install] Warning: no auth key and setup_auth isn't built. Run ./compile.sh, then: sudo $SETUP_AUTH"
+    echo "[install] Warning: no auth key and setup_auth isn't built. Run ./compile.sh and this script again"
 fi
 
 # ============================================================================
 # 8. Install and enable the systemd services
 # ============================================================================
-# kallesync.service: fill in this folder's path (the binary lives here)
-INSTALL_DIR_ESCAPED=$(printf '%s' "$SCRIPT_DIR" | sed 's/[&|\\]/\\&/g')
-sed "s|@INSTALL_DIR@|$INSTALL_DIR_ESCAPED|g" "$SERVICE_FILE" > /etc/systemd/system/kallesync.service
-cp "$KMSCAP_SERVICE_FILE" /etc/systemd/system/kmscap.service
+install -m 0644 "$SERVICE_FILE" /etc/systemd/system/kallesync.service
+install -m 0644 "$KMSCAP_SERVICE_FILE" /etc/systemd/system/kmscap.service
 systemctl daemon-reload
 
 systemctl enable kallesync.service
-echo "[install] Installed and enabled kallesync.service (runs $BINARY)"
+echo "[install] Installed and enabled kallesync.service (runs $BIN_INSTALLED)"
 
 if [ -x "$KMSCAP_BIN" ]; then
     systemctl enable kmscap.service
@@ -178,14 +186,20 @@ else
     echo "[install] Installed kmscap.service, but did not enable it: $KMSCAP_BIN is missing"
 fi
 
+# Pick up the binaries just installed if the backend is already running
+if systemctl is-active --quiet kallesync.service; then
+    systemctl restart kallesync.service
+    echo "[install] Restarted kallesync.service with the new binaries"
+fi
+
 echo ""
 echo "=== Install complete ==="
 echo ""
-echo "  Backend service: sudo systemctl start kallesync   (starts kmscap.service too)"
-echo "  Settings:        $CONF_FILE   (restart the service after editing)"
-echo "  Change password: sudo $SETUP_AUTH"
-echo "  Frontend/audio:  $SCRIPT_DIR/userside/audio"
-echo "  Check capture:   sudo kmscap-client --socket /run/kmscap/kmscap.sock --list"
+echo "  Backend service:  sudo systemctl start kallesync   (starts kmscap.service too)"
+echo "  Settings:         $CONF_FILE   (restart the service after editing)"
+echo "  Change password:  sudo kallesync-setup-auth"
+echo "  After rebuilding: sudo ./install.sh again to install the new binaries"
+echo "  Check capture:    sudo kmscap-client --socket /run/kmscap/kmscap.sock --list"
 echo ""
 echo "  NOTE: Log out and back in for group membership to take effect,"
 echo "        or run: newgrp $GROUP_NAME"

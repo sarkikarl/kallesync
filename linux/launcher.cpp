@@ -9,10 +9,14 @@
 #include <pwd.h>
 #include <grp.h>
 
+// Where install.sh puts the audio bridge (FHS: helper programs go in libexec).
+static const char* INSTALLED_BRIDGE = "/usr/local/libexec/kallesync/audio";
+
 pid_t launchAudioBridge(uid_t uid, gid_t gid,
                         const char* xdg_runtime,
                         const char* pulse_server) {
-    // Locate userside/audio relative to this binary
+    // Run from the clone (start.sh): userside/audio next to this binary.
+    // Installed (/usr/local/bin/kallesync): the copy in libexec.
     char self[PATH_MAX] = {};
     if (readlink("/proc/self/exe", self, sizeof(self) - 1) < 0) {
         perror("Launcher: readlink /proc/self/exe");
@@ -23,6 +27,8 @@ pid_t launchAudioBridge(uid_t uid, gid_t gid,
 
     char bridge_path[PATH_MAX];
     snprintf(bridge_path, sizeof(bridge_path), "%suserside/audio", self);
+    if (access(bridge_path, X_OK) != 0)
+        snprintf(bridge_path, sizeof(bridge_path), "%s", INSTALLED_BRIDGE);
 
     pid_t pid = fork();
     if (pid < 0) {

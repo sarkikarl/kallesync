@@ -44,12 +44,6 @@ static bool parsePort(const std::string& s, uint16_t& out) {
     return true;
 }
 
-static bool parseBool(const std::string& s, bool& out) {
-    if (s == "true"  || s == "1") { out = true;  return true; }
-    if (s == "false" || s == "0") { out = false; return true; }
-    return false;
-}
-
 // Reads the settings file over the defaults already in s_config. The program never
 // writes it: install.sh creates it. A bad line is reported and skipped, so that setting
 // keeps its default. Returns false if the file can't be opened.
@@ -80,13 +74,17 @@ static bool loadSettings(const char* path)
         if      (key == "winIp")             ok = parseIPv4(val, s_config.winIp);
         else if (key == "handshakePortRec")  ok = parsePort(val, s_config.handshakePortRec);
         else if (key == "handshakePortSend") ok = parsePort(val, s_config.handshakePortSend);
-        else if (key == "startMain")         ok = parseBool(val, s_config.startMain);
         else if (key == "authKey") {
             ok = !val.empty();
             if (ok) s_config.authKeyPath = val;
         }
-        // Written by older versions. The handshake sets these, so they have no effect.
-        else if (key == "kbmRecvPort" || key == "audioPort" || key == "displayPort") continue;
+        // Written by older versions: the handshake sets the ports, and startMain was never used.
+        else if (key == "kbmRecvPort" || key == "audioPort" || key == "displayPort"
+                 || key == "startMain") {
+            fprintf(stderr, "Config: %s line %d: '%s' is no longer used, you can delete it.\n",
+                    path, lineNo, key.c_str());
+            continue;
+        }
         else {
             fprintf(stderr, "Config: %s line %d: unknown key '%s', ignored.\n",
                     path, lineNo, key.c_str());
@@ -108,12 +106,12 @@ udpServer InitConfig(const char* configPath) {
     s_config.handshakePortRec = 55070;
     s_config.handshakePortSend = 55071;
     s_config.authKeyPath = DEFAULT_AUTH_KEY_PATH;
-    s_config.startMain = true;
 
-    //clients only should be passed via handshake
-    s_config.toWin.kbmRecvPort = 55080;
-    s_config.toWin.audioPort = 55069;//client only will pull from windows
-    s_config.toWin.displayPort = 55059;//client only will pull from windows
+    // Windows picks its listen ports and sends them in the handshake (setWinPorts).
+    // 0 means not known yet; capture and audio wait for a non-zero port.
+    s_config.toWin.kbmRecvPort = 0;
+    s_config.toWin.audioPort = 0;
+    s_config.toWin.displayPort = 0;
 
     if (configPath) {
         if (!loadSettings(configPath)) exit(1);   // asked for this file: don't guess

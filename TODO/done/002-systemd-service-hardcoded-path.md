@@ -18,3 +18,5 @@ ExecStart=/home/karl/nsaStorage/KalleSync/KalleSync-TelleConfigured/kallesync
 
 ## Done
 Fixed: `kallesync.service` now has an `@INSTALL_DIR@` placeholder that `install.sh` fills in with the folder it runs from.
+
+Later replaced by the second option (TODO 001): `install.sh` installs to `/usr/local/bin/kallesync` and `/etc/kallesync/`, so the service has fixed paths and no placeholder.

@@ -1,7 +1,8 @@
 // Creates the auth key the Linux backend checks Windows logins against.
-// install.sh runs it when no key exists. Run it by hand to change the password:
-//   sudo ./setup_auth              writes /etc/kallesync/auth.key
-//   ./setup_auth FILE              writes FILE instead (point authKey= in the config at it)
+// install.sh installs it as /usr/local/sbin/kallesync-setup-auth and runs it when no key
+// exists. Run it by hand to change the password:
+//   sudo kallesync-setup-auth          writes /etc/kallesync/auth.key
+//   kallesync-setup-auth FILE          writes FILE instead (point authKey= in the config at it)
 //
 // It derives SHA256(password) and writes the 32 raw bytes, readable by the owner only
 // (mode 0600). The password itself is never stored. The Windows user enters the same

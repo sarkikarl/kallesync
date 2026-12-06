@@ -2,6 +2,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#include <shlobj.h>     // SHGetKnownFolderPath
 
 #include "config.h"
 #include "temp.h"
@@ -11,13 +12,18 @@
 #include <cstring>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <string>
+
+#pragma comment(lib, "shell32.lib")   // SHGetKnownFolderPath
+#pragma comment(lib, "ole32.lib")     // CoTaskMemFree
 
 static AppConfig s_config;
 const AppConfig* g_config = nullptr;
 
-static const char* SETTINGS_PATH = "settings.kalle";
+static const wchar_t* CONFIG_NAME     = L"kallesync.conf";   // same name as the Linux file
+static const wchar_t* OLD_CONFIG_PATH = L"settings.kalle";   // older versions: current folder
 
 // Probe for a free port starting at 'start'. Closes it again; the real thread binds it later.
 static uint16_t findFreePort(uint32_t start)
@@ -93,40 +99,86 @@ static bool parsePort(const std::string& s, uint16_t& out) {
     return true;
 }
 
-// First run: ask for the Linux machine's IP, then write settings.kalle with it and the
-// default handshake ports, so later runs don't ask again.
-static void createSettings(const char* path) {
-    printf("No %s found, first-time setup.\n", path);
+// Wide string -> console code page, for printing paths with printf.
+static std::string narrow(const std::wstring& w) {
+    UINT cp = GetConsoleOutputCP();
+    int n = WideCharToMultiByte(cp, 0, w.c_str(), (int)w.size(), nullptr, 0, nullptr, nullptr);
+    if (n <= 0) return {};
+    std::string s(n, '\0');
+    WideCharToMultiByte(cp, 0, w.c_str(), (int)w.size(), &s[0], n, nullptr, nullptr);
+    return s;
+}
+
+static bool fileExists(const std::wstring& path) {
+    DWORD a = GetFileAttributesW(path.c_str());
+    return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+// Where the settings live. A kallesync.conf next to the exe wins (portable mode).
+// Otherwise %LOCALAPPDATA%\KalleSync\kallesync.conf, the standard per-user place: local,
+// not roaming, because the Linux IP belongs to this machine's network. The folder is
+// created if needed. Falls back to the current folder if LocalAppData can't be found.
+static std::wstring settingsPath() {
+    wchar_t exe[MAX_PATH];
+    DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    if (n > 0 && n < MAX_PATH) {
+        std::wstring dir(exe, n);
+        dir.resize(dir.find_last_of(L"\\/") + 1);
+        std::wstring portable = dir + CONFIG_NAME;
+        if (fileExists(portable)) return portable;
+    }
+
+    std::wstring path = CONFIG_NAME;
+    PWSTR appData = nullptr;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_CREATE, nullptr, &appData))) {
+        std::wstring dir = std::wstring(appData) + L"\\KalleSync";
+        CreateDirectoryW(dir.c_str(), nullptr);   // fails harmlessly if it already exists
+        path = dir + L"\\" + CONFIG_NAME;
+    }
+    CoTaskMemFree(appData);
+    return path;
+}
+
+// Asks for the Linux machine's IP. Enter keeps the current value.
+static void promptLinuxIp() {
     for (;;) {
         char prompt[64];
         char buf[64] = {};
         snprintf(prompt, sizeof(prompt), "Linux IP address [%s]: ", s_config.linuxIP);
         promptString(prompt, buf, sizeof(buf), false);
         std::string in = trim(buf);
-        if (in.empty()) break;                           // Enter keeps the default
-        if (parseIPv4(in, s_config.linuxIP)) break;
+        if (in.empty()) return;
+        if (parseIPv4(in, s_config.linuxIP)) return;
         printf("'%s' is not an IPv4 address (example: 192.168.1.69).\n", in.c_str());
     }
-
-    std::ofstream out(path);
-    if (!out) {
-        printf("Config: couldn't write %s, using these values for this run only.\n", path);
-        return;
-    }
-    out << "linuxIp=" << s_config.linuxIP << "\n"
-        << "handshakePortRec=" << s_config.handshakeRec << "\n"
-        << "handshakePortSend=" << s_config.handshakeSend << "\n";
-    printf("Config: created %s\n", path);
 }
 
-// Reads settings.kalle over the defaults already in s_config. A bad line is reported
-// and skipped, so that setting keeps its default.
-static void loadSettings(const char* path) {
-    std::ifstream f(path);
-    if (!f) {
-        createSettings(path);
+// Writes the current values, so later runs don't ask again.
+static void writeSettings(const std::wstring& path) {
+    std::ofstream out{std::filesystem::path{path}};
+    if (!out) {
+        printf("Config: couldn't write %s, using these values for this run only.\n",
+            narrow(path).c_str());
         return;
     }
+    out << "# KalleSync viewer settings. One key=value per line; # starts a comment.\n"
+        << "\n"
+        << "# IP address of the Linux machine running the backend\n"
+        << "linuxIp=" << s_config.linuxIP << "\n"
+        << "\n"
+        << "# Handshake ports. They cross over with the Linux settings:\n"
+        << "# Windows handshakePortSend = Linux handshakePortRec, and the other way round.\n"
+        << "handshakePortRec=" << s_config.handshakeRec << "\n"
+        << "handshakePortSend=" << s_config.handshakeSend << "\n";
+    printf("Config: created %s\n", narrow(path).c_str());
+}
+
+// Reads a settings file over the defaults already in s_config. A bad line is reported
+// and skipped, so that setting keeps its default. Returns false if the file can't be opened.
+static bool loadSettings(const std::wstring& path) {
+    std::ifstream f{std::filesystem::path{path}};
+    if (!f) return false;
+    const std::string name = narrow(path);
 
     std::string line;
     int lineNo = 0;
@@ -145,21 +197,36 @@ static void loadSettings(const char* path) {
         else if (key == "handshakePortRec")  ok = parsePort(val, s_config.handshakeRec);
         else if (key == "handshakePortSend") ok = parsePort(val, s_config.handshakeSend);
         else {
-            printf("Config: %s line %d: unknown key '%s', ignored.\n", path, lineNo, key.c_str());
+            printf("Config: %s line %d: unknown key '%s', ignored.\n",
+                name.c_str(), lineNo, key.c_str());
             continue;
         }
         if (!ok)
             printf("Config: %s line %d: bad value '%s' for %s, using the default.\n",
-                path, lineNo, val.c_str(), key.c_str());
+                name.c_str(), lineNo, val.c_str(), key.c_str());
     }
+    return true;
 }
 
 void InitConfig() {
-    // Defaults; settings.kalle overrides them, and is created on first run.
+    // Defaults; the settings file overrides them.
     strcpy_s(s_config.linuxIP, "192.168.1.69");
     s_config.handshakeRec = 55071;
     s_config.handshakeSend = 55070;
-    loadSettings(SETTINGS_PATH);
+
+    std::wstring path = settingsPath();
+    if (loadSettings(path)) {
+        printf("Config: loaded %s\n", narrow(path).c_str());
+    } else if (loadSettings(OLD_CONFIG_PATH)) {
+        // Older versions kept settings.kalle in the current folder. Move its values over once.
+        writeSettings(path);
+        printf("Config: took the values from %s; that file is no longer used.\n",
+            narrow(OLD_CONFIG_PATH).c_str());
+    } else {
+        printf("No settings file yet, first-time setup.\n");
+        promptLinuxIp();
+        writeSettings(path);
+    }
 
     // --- Pick the three ports Windows listens on ---
     s_config.kbmRecvPort = findFreePort(49152);

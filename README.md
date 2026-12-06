@@ -19,12 +19,10 @@ KalleSync/
 │   ├── kmscap/   Screen capture server (GPL-3.0, separate program; see License)
 │   ├── kmscapture/ KalleSync's client for kmscap
 │   ├── userside/ Audio bridge that runs as the desktop user
-│   ├── crypto/   Copy of crypto/ so linux/ builds on its own (temporary)
-│   └── notes/    Scratch notes and debug dumps
+│   └── crypto/   Copy of crypto/ so linux/ builds on its own (temporary)
 ├── windows/      Windows viewer (Visual Studio project)
 ├── crypto/       Header-only crypto + handshake, used by both sides
 ├── shared/       Future home of code shared by both sides (empty for now)
-├── archive/      Old experiments kept for reference, not built
 └── TODO/         Known issues and planned work, one file per issue
 ```
 
@@ -45,15 +43,15 @@ sudo apt install g++ pkg-config libasound2-dev libturbojpeg0-dev libpam0g-dev li
 ./compile.sh
 
 # Install. Asks for the Windows machine's IP and the password the viewer will log in
-# with, writes them to /etc/kallesync/, and sets up the systemd services
-# (kmscap.service starts right away)
+# with, writes them to /etc/kallesync/, installs the programs under /usr/local and sets
+# up the systemd services (kmscap.service starts right away)
 sudo ./install.sh
 sudo systemctl start kallesync
-# ...or run the backend in the foreground instead (starts kmscap if needed)
+# ...or run the backend from this folder in the foreground instead (starts kmscap if needed)
 ./start.sh
 ```
 
-Running `install.sh` again is safe: it keeps the existing settings and key. To change the password later, run `sudo ./setup_auth`, then `sudo systemctl restart kallesync`.
+Running `install.sh` again is safe: it keeps the existing settings and key, installs freshly built programs, and restarts the service if it is running. To change the password later, run `sudo kallesync-setup-auth`, then `sudo systemctl restart kallesync`.
 
 Check that kmscap can see your monitors: `sudo kmscap --check`.
 - **NVIDIA:** kernel modesetting must be on. `cat /sys/module/nvidia_drm/parameters/modeset` must print `Y`; if not, add `nvidia-drm.modeset=1` to the kernel command line.
@@ -62,17 +60,22 @@ Check that kmscap can see your monitors: `sudo kmscap --check`.
 ### 2. Windows viewer
 1. Install [libjpeg-turbo](https://libjpeg-turbo.org/) (64-bit) to `C:\libjpeg-turbo64`.
 2. Open `windows/Kallesync.vcxproj` in Visual Studio 2022.
-3. Build **Release | x64** and run it. On first run it asks for the Linux machine's IP and saves it to `settings.kalle`. Then enter the password you chose during `install.sh`, and your Linux username and password.
+3. Build **Release | x64** and run it. On first run it asks for the Linux machine's IP and saves it (see [Configuration](#configuration)). Then enter the password you chose during `install.sh`, and your Linux username and password.
 
 ## Configuration
 Each side reads a settings file with one `key=value` per line (`#` starts a comment). Nothing needs to be changed in code.
 
-**Linux:** `install.sh` sets these up in `/etc/kallesync/`, the standard place for a system service's settings:
+**Linux:** `install.sh` puts everything in the standard places, so the clone isn't needed once it has run:
 
 | File | Contents | Permissions |
 |---|---|---|
 | `/etc/kallesync/kallesync.conf` | Settings (template: [linux/kallesync.conf](linux/kallesync.conf)) | `0644 root:root` |
-| `/etc/kallesync/auth.key` | `SHA256(password)` made by `setup_auth` | `0600 root:root` |
+| `/etc/kallesync/auth.key` | `SHA256(password)` made by `kallesync-setup-auth` | `0600 root:root` |
+| `/usr/local/bin/kallesync` | The backend, run by `kallesync.service` | `0755 root:root` |
+| `/usr/local/libexec/kallesync/audio` | Audio bridge, started as the desktop user | `0750 root:kallesync` |
+| `/usr/local/sbin/kallesync-setup-auth` | Sets the password (`setup_auth`) | `0755 root:root` |
+| `/usr/local/bin/kmscap` | Screen capture server, run by `kmscap.service` | `0755 root:root` |
+| `/etc/systemd/system/kallesync.service`, `kmscap.service` | The services | `0644 root:root` |
 
 `kallesync` refuses to start if `auth.key` can be read by anyone but its owner. To use another settings file, run `kallesync --config FILE` (`./start.sh --config FILE` passes it through). After editing, restart: `sudo systemctl restart kallesync`.
 
@@ -85,7 +88,9 @@ Each side reads a settings file with one `key=value` per line (`#` starts a comm
 
 Older versions kept `settings.kalle` and `auth.key` in `linux/`. `install.sh` moves them to `/etc/kallesync/`.
 
-**Windows:** `settings.kalle` in the folder the viewer is started from. When running from Visual Studio, that is the `windows/` project folder. If the file is missing, the viewer asks for the Linux IP (Enter keeps the default) and writes it.
+**Windows:** `%LOCALAPPDATA%\KalleSync\kallesync.conf`, the standard place for per-user settings. If it is missing, the viewer asks for the Linux IP (Enter keeps the default) and writes it. The viewer prints the path it uses at startup.
+- **Portable mode:** if a `kallesync.conf` is next to `Kallesync.exe`, that file is used instead.
+- **Upgrading:** older versions kept `settings.kalle` in the folder the viewer was started from. If the new file doesn't exist yet, its values are copied over once.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -97,7 +102,7 @@ Everything else is set up at connect time:
 - **Stream ports.** Windows picks free ports for the display, audio and input streams, and Linux picks one for telemetry, all from 49152–65535. They are swapped in the handshake. A firewall between the two machines must allow UDP on the two handshake ports and on 49152–65535.
 - **Screen size.** Linux sends its screen size in the handshake, which is used for mouse scaling. The viewer sizes its picture from each frame, so any Linux resolution works.
 
-Linux files from older versions may still list `kbmRecvPort`, `audioPort`, `displayPort` and `startMain`. These have no effect. Leftovers are tracked in [TODO/001](TODO/001-hardcoded-ip-addresses.md).
+Linux files from older versions may still list `kbmRecvPort`, `audioPort`, `displayPort` and `startMain`. These have no effect; `kallesync` prints a note for each, and they can be deleted.
 
 ## How it works
 1. **Handshake.** Windows sends `KALLE` hello. Linux replies with a random challenge. Windows answers with `HMAC-SHA256(SHA256(password), challenge)` and its Linux login, encrypted.
@@ -109,7 +114,7 @@ Linux files from older versions may still list `kbmRecvPort`, `audioPort`, `disp
    - Audio thread: PCM from the userside bridge over a Unix socket, then UDP to Windows.
 
 ## Development
-- Linux: edit in `linux/` and rebuild with `./compile.sh`. `setup_vscode.sh` writes IntelliSense settings for VS Code.
+- Linux: edit in `linux/` and rebuild with `./compile.sh`. `./start.sh` runs that build directly. The service runs the installed copy, so run `sudo ./install.sh` to update it. `setup_vscode.sh` writes IntelliSense settings for VS Code.
 - Windows: Visual Studio project in `windows/`.
 - Known issues and planned work are in [TODO/](TODO/).
 

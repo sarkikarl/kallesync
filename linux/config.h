@@ -10,8 +10,8 @@ constexpr const char* DEFAULT_CONFIG_PATH   = "/etc/kallesync/kallesync.conf";
 constexpr const char* DEFAULT_AUTH_KEY_PATH = "/etc/kallesync/auth.key";
 
 struct ConfigToWin{
-    uint16_t kbmSendPort;
-    uint16_t kbmRecvPort;
+    uint16_t kbmSendPort;   // Linux receives telemetry/KBM on this (picked at startup)
+    uint16_t kbmRecvPort;   // Windows' listen ports, 0 until the handshake sets them
     uint16_t audioPort;
     uint16_t displayPort;
 };
@@ -22,7 +22,6 @@ struct AppConfig {
     uint16_t handshakePortRec;
     uint16_t handshakePortSend;
     ConfigToWin toWin;
-    bool startMain;
     std::string authKeyPath;
 };
 
