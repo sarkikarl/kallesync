@@ -7,7 +7,7 @@ When the repo was reorganized, `crypto/` was **copied** into `linux/crypto/` so 
 - `linux/main.cpp` and `linux/threadStructures.h` include `"crypto/..."` (relative to `linux/`).
 - `windows/config.h` and `windows/temp.h` include `"../crypto/..."`, and `Kallesync.vcxproj` references `..\crypto\`.
 
-There are now two copies that can drift apart.
+There are now two copies, and they have started to drift: `linux/crypto/handshake.hpp` has a comment line the root copy lacks. `setup_auth.cpp` is only identical because it was copied over by hand.
 
 ## Proposed fix
 - Move `crypto/` into `shared/crypto/`.

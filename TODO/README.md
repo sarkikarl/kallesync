@@ -13,3 +13,5 @@ Filename format: `NNN-short-name.md`. When an issue is done, delete the file or 
 | 008 | [Windows project cleanup](008-windows-project-cleanup.md) | windows | low |
 | 010 | [Add tests](010-add-tests.md) | both | low |
 | 011 | [Mixed CRLF/LF line endings](011-line-endings.md) | repo | low |
+| 012 | [Handshake asks on stdin when the screen size is unknown](012-handshake-stdin-prompt.md) | linux | medium |
+| 013 | [Unused ALSA code and snd-aloop module](013-unused-alsa-code.md) | linux | low |

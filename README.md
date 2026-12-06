@@ -1,16 +1,16 @@
 # KalleSync
 
-Remote desktop for your own LAN: a Linux machine streams its screen and audio to a Windows viewer, and the Windows side sends keyboard and mouse input back. Everything after login is encrypted.
+Remote desktop for your own LAN: a Linux machine streams its screen and audio to a Windows viewer, and the Windows side sends keyboard and mouse input back. All traffic after login is encrypted, except a small header on each video frame that carries its size.
 
-> **Status:** work in progress. It works on the author's setup. Network addresses are still hard-coded (see [TODO/](TODO/)).
+> **Status:** work in progress. It works on the author's setup. Known issues and planned work are in [TODO/](TODO/).
 
 ## Features
-- **Screen streaming.** KMS/DRM capture through the bundled [kmscap](linux/kmscap/) server (cursor included, works under Wayland and Xorg), JPEG compression with libjpeg-turbo, UDP transport.
-- **Audio streaming.** PulseAudio capture through a small helper that runs as the logged-in user, bridged to the root backend over a Unix socket.
-- **Input.** Keyboard and mouse from Windows are injected on Linux through two virtual `uinput` devices: a keyboard and an absolute pointer.
+- **Screen streaming.** KMS/DRM capture through the bundled [kmscap](linux/kmscap/) server (cursor included, works under Wayland and Xorg), JPEG compression with libjpeg-turbo, UDP transport. The viewer follows resolution changes.
+- **Audio streaming.** Whatever is playing on Linux, taken from the default output's monitor through PulseAudio (or PipeWire's PulseAudio server). A small bridge runs as the logged-in user and hands the sound to the root backend over a Unix socket. Windows plays it through WASAPI.
+- **Input.** Windows captures the keyboard and mouse with low-level hooks and sends Linux key codes. Linux injects them through two virtual `uinput` devices: a keyboard and an absolute pointer.
 - **Authentication.** A shared password (HMAC challenge/response) followed by a real Linux login through PAM. If the user isn't logged in, KalleSync can start a GDM session for them.
-- **Encryption.** ChaCha20-Poly1305 with per-session keys and a separate nonce stream for each direction.
-- **Windows viewer.** A Win32 + Direct3D 11 viewport with telemetry overlay.
+- **Encryption.** ChaCha20-Poly1305 with per-session keys: separate keys for video, audio and telemetry, and a separate nonce stream for each telemetry direction.
+- **Windows viewer.** A Win32 + Direct3D 11 window (F11 or Alt+Enter for full screen). The state of both sides is printed to the viewer's console about once a second.
 
 ## Repository layout
 ```
@@ -58,9 +58,11 @@ Check that kmscap can see your monitors: `sudo kmscap --check`.
 - **Several monitors:** kmscap streams one monitor (its default, shown by `--check`). The mouse pointer is mapped over the whole desktop, so it only lines up when one monitor is active.
 
 ### 2. Windows viewer
-1. Install [libjpeg-turbo](https://libjpeg-turbo.org/) (64-bit) to `C:\libjpeg-turbo64`.
-2. Open `windows/Kallesync.vcxproj` in Visual Studio 2022.
-3. Build **Release | x64** and run it. On first run it asks for the Linux machine's IP and saves it (see [Configuration](#configuration)). Then enter the password you chose during `install.sh`, and your Linux username and password.
+1. Install [libjpeg-turbo](https://libjpeg-turbo.org/) (64-bit Visual C++ build) to its default folder, `C:\libjpeg-turbo64`.
+   - The project only sets the include folder (`C:\libjpeg-turbo64\include`). If the linker can't find `turbojpeg.lib`, add `C:\libjpeg-turbo64\lib` under Linker → General → Additional Library Directories.
+   - At run time `turbojpeg.dll` (in `C:\libjpeg-turbo64\bin`) must be on `PATH` or next to `Kallesync.exe`.
+2. Open `windows/Kallesync.slnx` in Visual Studio 2026 (the project uses platform toolset v145). Visual Studio 2022 can build it after retargeting to v143 (Project → Retarget Solution).
+3. Build **Release | x64**; the Win32 configurations aren't set up. Run it. On first run it asks for the Linux machine's IP and saves it (see [Configuration](#configuration)). Then enter the password you chose during `install.sh`, and your Linux username and password.
 
 ## Configuration
 Each side reads a settings file with one `key=value` per line (`#` starts a comment). Nothing needs to be changed in code.
@@ -105,17 +107,23 @@ Everything else is set up at connect time:
 Linux files from older versions may still list `kbmRecvPort`, `audioPort`, `displayPort` and `startMain`. These have no effect; `kallesync` prints a note for each, and they can be deleted.
 
 ## How it works
-1. **Handshake.** Windows sends `KALLE` hello. Linux replies with a random challenge. Windows answers with `HMAC-SHA256(SHA256(password), challenge)` and its Linux login, encrypted.
+1. **Handshake.** Windows sends a `KALLE` hello. Linux replies with a random challenge. Windows answers with three things:
+   - `HMAC-SHA256(SHA256(password), challenge)`.
+   - Its Linux login, encrypted with the password key.
+   - The three UDP ports it listens on.
 2. **Login.** Linux checks the HMAC against `/etc/kallesync/auth.key`, then checks the credentials with PAM. It finds the user's graphical session, or starts one through GDM autologin.
-3. **Session keys.** Linux generates session keys and sends them back. All later traffic is encrypted with ChaCha20-Poly1305.
-4. **Streams.**
-   - Telemetry/KBM loop: state and input in both directions.
-   - Capture thread: screen frames from kmscap (`/run/kmscap/kmscap.sock`) to Windows.
-   - Audio thread: PCM from the userside bridge over a Unix socket, then UDP to Windows.
+3. **Session setup.**
+   - Linux asks kmscap for the screen size and creates the virtual keyboard and pointer at that size.
+   - It generates session keys and sends them back, encrypted with the password key, together with the screen size and its own telemetry port.
+   - It starts the audio bridge as the logged-in user.
+4. **Streams.** All UDP, each encrypted with its own session key.
+   - **Telemetry/input loop:** Windows sends keyboard, mouse and its state about 70 times a second; Linux answers with its state.
+   - **Capture thread:** frames from kmscap (`/run/kmscap/kmscap.sock`), compressed to JPEG (quality 95), encrypted and sent in 1400-byte chunks. A small unencrypted metadata packet with the frame's size and pixel format follows each frame. The thread starts when Windows' first telemetry packet asks for capture.
+   - **Audio thread:** 48 kHz stereo 16-bit PCM from the bridge over `/var/lib/kallesync/audio.sock`, sent in 5 ms packets.
 
 ## Development
 - Linux: edit in `linux/` and rebuild with `./compile.sh`. `./start.sh` runs that build directly. The service runs the installed copy, so run `sudo ./install.sh` to update it. `setup_vscode.sh` writes IntelliSense settings for VS Code.
-- Windows: Visual Studio project in `windows/`.
+- Windows: Visual Studio solution `windows/Kallesync.slnx`.
 - Known issues and planned work are in [TODO/](TODO/).
 
 ## License
