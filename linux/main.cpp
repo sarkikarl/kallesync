@@ -20,11 +20,14 @@
 #include "launcher.h"
 
 #include <thread>
+#include <cerrno>
 #include <cstdio>
 #include <csignal>
 #include <cstring>
+#include <fcntl.h>
 #include <unistd.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include "getres.hpp"
 
 //=============================================================================
@@ -54,16 +57,32 @@ void signalHandler(int signum) {
 // HANDSHAKE — 3-step auth + session key exchange
 //=============================================================================
 
+// Reads the key from g_config->authKeyPath (default /etc/kallesync/auth.key). Like sshd
+// with its host keys, it refuses a key file other users can read or write.
 static bool loadAuthKey(uint8_t auth_key[crypto::KEY_SIZE]) {
-    FILE* f = fopen("auth.key", "rb");
-    if (!f) {
-        printf("ERROR: auth.key not found. Run setup_auth first.\n");
+    const char* path = g_config->authKeyPath.c_str();
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        printf("ERROR: can't open auth key %s (%s). Create it with: sudo ./install.sh\n",
+               path, strerror(errno));
         return false;
     }
-    size_t n = fread(auth_key, 1, crypto::KEY_SIZE, f);
-    fclose(f);
-    if (n != crypto::KEY_SIZE) {
-        printf("ERROR: auth.key is corrupt (expected %zu bytes).\n", crypto::KEY_SIZE);
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+        printf("ERROR: auth key %s is not a regular file.\n", path);
+        close(fd);
+        return false;
+    }
+    if (st.st_mode & (S_IRWXG | S_IRWXO)) {
+        printf("ERROR: auth key %s is open to other users (mode %03o). Fix with: sudo chmod 600 %s\n",
+               path, (unsigned)(st.st_mode & 0777), path);
+        close(fd);
+        return false;
+    }
+    ssize_t n = read(fd, auth_key, crypto::KEY_SIZE);
+    close(fd);
+    if (n != (ssize_t)crypto::KEY_SIZE) {
+        printf("ERROR: auth key %s is corrupt (expected %zu bytes).\n", path, crypto::KEY_SIZE);
         return false;
     }
     return true;
@@ -282,10 +301,39 @@ static const char* aeName(uint8_t e) {
 // MAIN
 //=============================================================================
 
+static void printUsage(const char* prog) {
+    printf("Usage: %s [--config FILE]\n"
+           "  -c, --config FILE  settings file (default %s)\n"
+           "  -h, --help         show this help\n",
+           prog, DEFAULT_CONFIG_PATH);
+}
+
 int main(int argc, char** argv) {
     signal(SIGINT, signalHandler);
 
-    udpServer tServer = InitConfig();
+    const char* configPath = nullptr;   // nullptr: the default path
+    for (int i = 1; i < argc; i++) {
+        if ((!strcmp(argv[i], "-c") || !strcmp(argv[i], "--config")) && i + 1 < argc) {
+            configPath = argv[++i];
+        } else if (!strcmp(argv[i], "-h") || !strcmp(argv[i], "--help")) {
+            printUsage(argv[0]);
+            return 0;
+        } else {
+            fprintf(stderr, "Unknown or incomplete option: %s\n", argv[i]);
+            printUsage(argv[0]);
+            return 2;
+        }
+    }
+
+    udpServer tServer = InitConfig(configPath);
+
+    // Fail now if the auth key is missing or unsafe, not when Windows first connects.
+    {
+        uint8_t key[crypto::KEY_SIZE];
+        bool ok = loadAuthKey(key);
+        explicit_bzero(key, sizeof(key));
+        if (!ok) return 1;
+    }
     InitThreadStructures();
 
     g_linuxState.back()->mainState = TS_RUNNING;

@@ -88,9 +88,80 @@ else
 fi
 
 # ============================================================================
-# 7. Install and enable the systemd services
+# 7. Settings and auth key in /etc/kallesync (standard location for a system
+#    service). Existing files are kept. Files from older versions, which kept
+#    them in this folder, are moved there. Anything still missing is set up
+#    here: the Windows IP is asked for and setup_auth asks for the password.
 # ============================================================================
-# kallesync.service: fill in this folder's path (the binary and auth.key live here)
+CONF_DIR="/etc/kallesync"
+CONF_FILE="$CONF_DIR/kallesync.conf"
+KEY_FILE="$CONF_DIR/auth.key"
+CONF_TEMPLATE="$SCRIPT_DIR/kallesync.conf"
+SETUP_AUTH="$SCRIPT_DIR/setup_auth"
+OLD_SETTINGS="$SCRIPT_DIR/settings.kalle"
+OLD_KEY="$SCRIPT_DIR/auth.key"
+
+valid_ipv4() {
+    [[ "$1" =~ ^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$ ]] || return 1
+    local IFS=. n
+    for n in $1; do (( 10#$n <= 255 )) || return 1; done
+}
+
+install -d -m 0755 -o root -g root "$CONF_DIR"
+
+# --- Settings ---
+if [ -f "$CONF_FILE" ]; then
+    echo "[install] Keeping existing $CONF_FILE"
+elif [ -f "$OLD_SETTINGS" ]; then
+    install -m 0644 -o root -g root "$OLD_SETTINGS" "$CONF_FILE"
+    rm -f "$OLD_SETTINGS"
+    echo "[install] Moved $OLD_SETTINGS to $CONF_FILE"
+else
+    DEFAULT_WIN_IP=$(sed -n 's/^winIp=//p' "$CONF_TEMPLATE")
+    WIN_IP="$DEFAULT_WIN_IP"
+    if [ -t 0 ]; then
+        while true; do
+            read -r -p "Windows machine's IP address [$DEFAULT_WIN_IP]: " WIN_IP
+            WIN_IP="${WIN_IP:-$DEFAULT_WIN_IP}"
+            valid_ipv4 "$WIN_IP" && break
+            echo "  '$WIN_IP' is not an IPv4 address (example: $DEFAULT_WIN_IP)"
+        done
+    else
+        echo "[install] No terminal to ask on: using winIp=$WIN_IP, edit $CONF_FILE to change it"
+    fi
+    sed "s/^winIp=.*/winIp=$WIN_IP/" "$CONF_TEMPLATE" > "$CONF_FILE"
+    chown root:root "$CONF_FILE"
+    chmod 0644 "$CONF_FILE"
+    echo "[install] Created $CONF_FILE (winIp=$WIN_IP)"
+fi
+
+# --- Auth key (root only) ---
+if [ -f "$KEY_FILE" ]; then
+    chown root:root "$KEY_FILE"
+    chmod 0600 "$KEY_FILE"
+    echo "[install] Keeping existing $KEY_FILE (root only, 0600)"
+elif [ -f "$OLD_KEY" ]; then
+    install -m 0600 -o root -g root "$OLD_KEY" "$KEY_FILE"
+    rm -f "$OLD_KEY"
+    echo "[install] Moved $OLD_KEY to $KEY_FILE (root only, 0600)"
+elif [ -x "$SETUP_AUTH" ] && [ -t 0 ]; then
+    echo "[install] No auth key yet. Choose the password the Windows viewer will log in with."
+    for attempt in 1 2 3; do
+        "$SETUP_AUTH" "$KEY_FILE" && break
+    done
+    if [ ! -f "$KEY_FILE" ]; then
+        echo "[install] Warning: no auth key created. Run later: sudo $SETUP_AUTH"
+    fi
+elif [ -x "$SETUP_AUTH" ]; then
+    echo "[install] Warning: no auth key, and no terminal to ask for the password. Run: sudo $SETUP_AUTH"
+else
+    echo "[install] Warning: no auth key and setup_auth isn't built. Run ./compile.sh, then: sudo $SETUP_AUTH"
+fi
+
+# ============================================================================
+# 8. Install and enable the systemd services
+# ============================================================================
+# kallesync.service: fill in this folder's path (the binary lives here)
 INSTALL_DIR_ESCAPED=$(printf '%s' "$SCRIPT_DIR" | sed 's/[&|\\]/\\&/g')
 sed "s|@INSTALL_DIR@|$INSTALL_DIR_ESCAPED|g" "$SERVICE_FILE" > /etc/systemd/system/kallesync.service
 cp "$KMSCAP_SERVICE_FILE" /etc/systemd/system/kmscap.service
@@ -111,6 +182,8 @@ echo ""
 echo "=== Install complete ==="
 echo ""
 echo "  Backend service: sudo systemctl start kallesync   (starts kmscap.service too)"
+echo "  Settings:        $CONF_FILE   (restart the service after editing)"
+echo "  Change password: sudo $SETUP_AUTH"
 echo "  Frontend/audio:  $SCRIPT_DIR/userside/audio"
 echo "  Check capture:   sudo kmscap-client --socket /run/kmscap/kmscap.sock --list"
 echo ""

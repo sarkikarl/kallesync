@@ -58,9 +58,7 @@ cleanup() {
 }
 trap cleanup INT TERM
 
-# kallesync reads auth.key from the current folder
-cd "$SCRIPT_DIR"
-
+# kallesync reads its settings and auth key from /etc/kallesync (set up by install.sh)
 if [ ! -f "$BINARY" ]; then
     echo "[error] Binary not found: $BINARY"
     echo "        Run ./compile.sh first"
@@ -68,6 +66,6 @@ if [ ! -f "$BINARY" ]; then
 fi
 
 echo "[start] Launching KalleSync backend..."
-"$BINARY"
+"$BINARY" "$@"
 
 cleanup

@@ -11,5 +11,5 @@ Other handshake notes:
 
 ## Proposed fix
 - Use a slow, salted KDF (Argon2id or PBKDF2-HMAC-SHA256 with a high iteration count). Store `salt || key` in `auth.key` and send the salt in the challenge.
-- Make `auth.key` readable by root only (`chmod 600`) in `install.sh`.
+- ~~Make `auth.key` readable by root only (`chmod 600`) in `install.sh`.~~ Done: it lives in `/etc/kallesync/auth.key` with mode `0600`, and `kallesync` refuses a key other users can read (see TODO 001).
 - Add handshake timeouts and rate-limit failed attempts.

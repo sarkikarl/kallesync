@@ -41,19 +41,19 @@ cd kallesync/linux
 sudo apt install g++ pkg-config libasound2-dev libturbojpeg0-dev libpam0g-dev libpulse-dev \
                  cmake libdrm-dev libgbm-dev libegl-dev libgles-dev libcap-dev
 
-# Build kallesync, the audio bridge and kmscap (must be run from inside linux/)
+# Build kallesync, the audio bridge, setup_auth and kmscap (must be run from inside linux/)
 ./compile.sh
 
-# Create auth.key from the shared password (run once)
-g++ -std=c++17 -O2 -o setup_auth crypto/setup_auth.cpp
-./setup_auth
-
-# Install kmscap and the systemd services (kmscap.service starts right away)
+# Install. Asks for the Windows machine's IP and the password the viewer will log in
+# with, writes them to /etc/kallesync/, and sets up the systemd services
+# (kmscap.service starts right away)
 sudo ./install.sh
 sudo systemctl start kallesync
 # ...or run the backend in the foreground instead (starts kmscap if needed)
 ./start.sh
 ```
+
+Running `install.sh` again is safe: it keeps the existing settings and key. To change the password later, run `sudo ./setup_auth`, then `sudo systemctl restart kallesync`.
 
 Check that kmscap can see your monitors: `sudo kmscap --check`.
 - **NVIDIA:** kernel modesetting must be on. `cat /sys/module/nvidia_drm/parameters/modeset` must print `Y`; if not, add `nvidia-drm.modeset=1` to the kernel command line.
@@ -62,18 +62,28 @@ Check that kmscap can see your monitors: `sudo kmscap --check`.
 ### 2. Windows viewer
 1. Install [libjpeg-turbo](https://libjpeg-turbo.org/) (64-bit) to `C:\libjpeg-turbo64`.
 2. Open `windows/Kallesync.vcxproj` in Visual Studio 2022.
-3. Build **Release | x64** and run it. On first run it asks for the Linux machine's IP and saves it to `settings.kalle`. Then enter the same password you gave `setup_auth`, and your Linux username and password.
+3. Build **Release | x64** and run it. On first run it asks for the Linux machine's IP and saves it to `settings.kalle`. Then enter the password you chose during `install.sh`, and your Linux username and password.
 
 ## Configuration
-Each side reads a `settings.kalle` file with one `key=value` per line (`#` starts a comment). Nothing needs to be changed in code.
+Each side reads a settings file with one `key=value` per line (`#` starts a comment). Nothing needs to be changed in code.
 
-**Linux:** `linux/settings.kalle`. The first run of `kallesync` (service or `start.sh`) creates it with the defaults. Set `winIp` to the Windows machine's address, then restart (`sudo systemctl restart kallesync`).
+**Linux:** `install.sh` sets these up in `/etc/kallesync/`, the standard place for a system service's settings:
+
+| File | Contents | Permissions |
+|---|---|---|
+| `/etc/kallesync/kallesync.conf` | Settings (template: [linux/kallesync.conf](linux/kallesync.conf)) | `0644 root:root` |
+| `/etc/kallesync/auth.key` | `SHA256(password)` made by `setup_auth` | `0600 root:root` |
+
+`kallesync` refuses to start if `auth.key` can be read by anyone but its owner. To use another settings file, run `kallesync --config FILE` (`./start.sh --config FILE` passes it through). After editing, restart: `sudo systemctl restart kallesync`.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `winIp` | `192.168.1.101` | Windows machine's IP |
+| `winIp` | `192.168.1.101` | Windows machine's IP (`install.sh` asks for it) |
 | `handshakePortRec` | 55070 | Linux listens for the handshake here |
 | `handshakePortSend` | 55071 | Linux sends its handshake replies to this port on Windows |
+| `authKey` | `/etc/kallesync/auth.key` | Where the auth key is |
+
+Older versions kept `settings.kalle` and `auth.key` in `linux/`. `install.sh` moves them to `/etc/kallesync/`.
 
 **Windows:** `settings.kalle` in the folder the viewer is started from. When running from Visual Studio, that is the `windows/` project folder. If the file is missing, the viewer asks for the Linux IP (Enter keeps the default) and writes it.
 
@@ -87,11 +97,11 @@ Everything else is set up at connect time:
 - **Stream ports.** Windows picks free ports for the display, audio and input streams, and Linux picks one for telemetry, all from 49152–65535. They are swapped in the handshake. A firewall between the two machines must allow UDP on the two handshake ports and on 49152–65535.
 - **Screen size.** Linux sends its screen size in the handshake, which is used for mouse scaling. The viewer sizes its picture from each frame, so any Linux resolution works.
 
-The Linux file also lists `kbmRecvPort`, `audioPort`, `displayPort` and `startMain`. The handshake replaces the three ports, and `startMain` is not used yet, so changing them has no effect. Leftovers are tracked in [TODO/001](TODO/001-hardcoded-ip-addresses.md).
+Linux files from older versions may still list `kbmRecvPort`, `audioPort`, `displayPort` and `startMain`. These have no effect. Leftovers are tracked in [TODO/001](TODO/001-hardcoded-ip-addresses.md).
 
 ## How it works
 1. **Handshake.** Windows sends `KALLE` hello. Linux replies with a random challenge. Windows answers with `HMAC-SHA256(SHA256(password), challenge)` and its Linux login, encrypted.
-2. **Login.** Linux checks the HMAC against `auth.key`, then checks the credentials with PAM. It finds the user's graphical session, or starts one through GDM autologin.
+2. **Login.** Linux checks the HMAC against `/etc/kallesync/auth.key`, then checks the credentials with PAM. It finds the user's graphical session, or starts one through GDM autologin.
 3. **Session keys.** Linux generates session keys and sends them back. All later traffic is encrypted with ChaCha20-Poly1305.
 4. **Streams.**
    - Telemetry/KBM loop: state and input in both directions.

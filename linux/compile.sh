@@ -97,6 +97,18 @@ else
 fi
 
 # ============================================================================
+# Build setup_auth (creates /etc/kallesync/auth.key; install.sh runs it)
+# ============================================================================
+echo ""
+echo "=== Building setup_auth ==="
+g++ -std=c++17 -O2 -o setup_auth crypto/setup_auth.cpp
+if [ $? -eq 0 ]; then
+    echo "setup_auth: ./setup_auth"
+else
+    echo "Warning: setup_auth failed to build — install.sh can't create the auth key"
+fi
+
+# ============================================================================
 # Build kmscap, the screen capture server (GPL-3.0, in kmscap/). KalleSync only
 # talks to it over its socket. sudo ./install.sh installs it and kmscap.service.
 # ============================================================================

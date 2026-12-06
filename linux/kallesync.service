@@ -7,8 +7,8 @@ StartLimitIntervalSec=60
 
 [Service]
 Type=simple
-# install.sh replaces @INSTALL_DIR@ with the linux/ folder it runs from
-# (kallesync and auth.key are read from there)
+# install.sh replaces @INSTALL_DIR@ with the linux/ folder it runs from (the binary
+# lives there). Settings and the auth key are in /etc/kallesync.
 WorkingDirectory=@INSTALL_DIR@
 ExecStartPre=/sbin/modprobe snd-aloop
 ExecStart=@INSTALL_DIR@/kallesync
