@@ -36,6 +36,10 @@ struct HandshakeResponse {
     uint8_t  response[crypto::RESPONSE_SIZE];   // HMAC-SHA256(auth_key, challenge)
     uint16_t login_enc_len;                      // length of encrypted LoginRequest blob
     uint8_t  login_enc[192 + crypto::OVERHEAD];  // encrypted LoginRequest (username[64]+password[128])
+    //receive windows server ports
+    uint16_t winKbmRecv;    // Windows listens for telemetry here
+    uint16_t winAudio;      // Windows listens for audio here
+    uint16_t winDisplay;    // Windows listens for frames here
 };
 
 // Linux → Windows (step 4) — sent only after successful auth + login
@@ -44,9 +48,8 @@ struct HandshakeConfig {
     uint8_t          login_ok;          // 1 = session ready, 0 = login failed
     uint8_t          login_error;       // LoginError enum value
     uint16_t         kbmSend;           // Windows sends KBM on this port
-    uint16_t         kbmRecv;           // Windows listens for telem here
-    uint16_t         audio;             // reserved
-    uint16_t         display;           // Windows listens for frames here
+    uint16_t         linHeight;          // linux height
+    uint16_t         linWidth;           //linux display width
     crypto::SessionKeys keys;           // captureKey[32] + telemKey[32]
 };
 

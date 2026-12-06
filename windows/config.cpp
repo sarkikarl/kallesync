@@ -14,6 +14,19 @@
 static AppConfig s_config;
 const AppConfig* g_config = nullptr;
 
+// Probe for a free port starting at 'start'. Closes it again; the real thread binds it later.
+static uint16_t findFreePort(uint32_t start)
+{
+    for (uint32_t p = start; p <= 65535; p++) {
+        udpServer s = udpServerStart("any", (uint16_t)p, 16);
+        if (s.in != INVALID_SOCKET) {
+            udpServerCleanUp(s);
+            return (uint16_t)p;
+        }
+    }
+    return 0;
+}
+
 // Prompt for input with optional echo disable (for passwords)
 static void promptString(const char* prompt, char* buf, size_t buf_size, bool hide_echo) {
     HANDLE hIn = GetStdHandle(STD_INPUT_HANDLE);
@@ -49,10 +62,17 @@ static void promptAuthKey(uint8_t auth_key[crypto::KEY_SIZE]) {
 
 void InitConfig() {
     strcpy_s(s_config.linuxIP, "192.168.1.69");
-    s_config.handshakeRec  = 55071;
+    s_config.handshakeRec = 55071;
     s_config.handshakeSend = 55070;
-    s_config.linuxWidth  = 1920;
-    s_config.linuxHeight = 1080;
+
+    // --- Pick the three ports Windows listens on ---
+    s_config.kbmRecvPort = findFreePort(49152);
+    s_config.audioPort = findFreePort(s_config.kbmRecvPort + 1);
+    s_config.displayPort = findFreePort(s_config.audioPort + 1);
+    if (!s_config.kbmRecvPort || !s_config.audioPort || !s_config.displayPort) {
+        printf("No free ports in 49152-65535 — cannot connect.\n");
+        return;
+    }
 
     // --- Prompt for everything upfront ---
     uint8_t auth_key[crypto::KEY_SIZE];
@@ -73,11 +93,15 @@ void InitConfig() {
         s_config.handshakeRec,
         auth_key,
         username,
-        password);
+        password,
+        s_config.kbmRecvPort,
+        s_config.audioPort,
+        s_config.displayPort);
 
-    // Zero credentials from memory
+    // Zero credentials and key from memory
     SecureZeroMemory(password, sizeof(password));
     SecureZeroMemory(username, sizeof(username));
+    SecureZeroMemory(auth_key, sizeof(auth_key));
 
     if (!cfg.auth_ok) {
         printf("Authentication failed — cannot connect.\n");
@@ -89,12 +113,13 @@ void InitConfig() {
         return;
     }
 
-    s_config.kbmSendPort  = cfg.kbmSend;
-    s_config.kbmRecvPort  = cfg.kbmRecv;
-    s_config.audioPort    = cfg.audio;
-    s_config.displayPort  = cfg.display;
-    s_config.sessionKeys  = cfg.keys;
+    s_config.kbmSendPort = cfg.kbmSend;
+    s_config.linuxWidth = cfg.linWidth;
+    s_config.linuxHeight = cfg.linHeight;
+    s_config.sessionKeys = cfg.keys;
 
-    printf("Connected — session active, all ports assigned.\n");
+    printf("Connected — Linux %ux%u, listening on kbm %u / audio %u / display %u.\n",
+        s_config.linuxWidth, s_config.linuxHeight,
+        s_config.kbmRecvPort, s_config.audioPort, s_config.displayPort);
     g_config = &s_config;
 }

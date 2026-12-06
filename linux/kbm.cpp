@@ -14,7 +14,7 @@ void Kbm(KbmData& kbmstate) {
     //mouse buttons
     for(int i = 0; i < 5; i++){
         sendMouseButtons((i+1), kbmstate.buttons[i]);
-        std::cout << "Mouse button " << i+1 << " " << (kbmstate.buttons[i] ? "pressed" : "released") << std::endl;
+        //std::cout << "Mouse button " << i+1 << " " << (kbmstate.buttons[i] ? "pressed" : "released") << std::endl;
     }
     scrollWheel(kbmstate.wheelDelta / 120);
     for(int i = 0; i < 140; i++){

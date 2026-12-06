@@ -1,6 +1,7 @@
 // config.h
 #pragma once
 #include <cstdint>
+#include "udpServer.h"
 struct ConfigToWin{
     uint16_t kbmSendPort;
     uint16_t kbmRecvPort;
@@ -19,4 +20,6 @@ struct AppConfig {
 
 extern const AppConfig* g_config;
 
-void InitConfig();
+void setWinPorts(uint16_t kbmRecv, uint16_t audio, uint16_t display);
+
+udpServer InitConfig();

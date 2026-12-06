@@ -13,4 +13,7 @@ HandshakeConfig tempHandshake(const char* ip,
                                uint16_t recvPort,
                                uint8_t  auth_key[crypto::KEY_SIZE],
                                const char* username,
-                               const char* password);
+                               const char* password,
+                               uint16_t kbmRecv,
+                               uint16_t audio,
+                               uint16_t display);

@@ -3,6 +3,7 @@
 #include "threadStructures.h"
 #include "udpClient.h"
 #include "udpServer.h"
+#include "kbm.h"
 #include <cstring>
 #include <cstdio>
 #include <chrono>
@@ -38,9 +39,10 @@ void Telemain() {
     udpServer server = udpServerStart("any", g_config->kbmRecvPort, 1024);
     udpClient client = udpClientStart(g_config->linuxIP, g_config->kbmSendPort);
 
-    DWORD timeout_ms = 100;
-    setsockopt(server.in, SOL_SOCKET, SO_RCVTIMEO,
-               reinterpret_cast<const char*>(&timeout_ms), sizeof(timeout_ms));
+    // Non-blocking: the send rate must never depend on Linux's replies. A blocking recv here
+    // turns every lost or missing reply into a stall in mouse updates.
+    u_long nonBlocking = 1;
+    ioctlsocket(server.in, FIONBIO, &nonBlocking);
 
     ToLinux  outgoing;
     FromLinux incoming;
@@ -66,6 +68,7 @@ void Telemain() {
         ws.droppedFrames = g_droppedFrames.load();
 
         memcpy(&outgoing.kbm, g_kbm.front(), sizeof(KbmData));
+        outgoing.kbm.wheelDelta = TakeWheelDelta();  // each notch goes out exactly once
         outgoing.winState = ws;
 
         // --- Encrypt and send ToLinux (stream_id=1 = Windows→Linux) ---
@@ -77,7 +80,8 @@ void Telemain() {
         udpSend(reinterpret_cast<const char*>(enc_out), enc_len, client);
 
         // --- Receive and decrypt FromLinux (stream_id=0 = Linux→Windows) ---
-        if (udpServerGet(server)) {
+        // Drain whatever arrived since last tick; returns false at once when empty.
+        while (udpServerGet(server)) {
             size_t dec_len = crypto::decrypt_packet(
                 g_config->sessionKeys.telemKey,
                 reinterpret_cast<const uint8_t*>(server.buf),

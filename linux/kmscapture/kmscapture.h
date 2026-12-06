@@ -100,6 +100,12 @@ Status get_frame(Frame& out, int timeout_ms);
 // Ends the stream and closes the connection. Frame::data pointers become invalid.
 void stop();
 
+// Asks kmscap for the monitor options.monitor names (empty: kmscap's default, the one start()
+// captures) and gives its current mode size, without starting a stream. Uses its own connection,
+// so a running stream is not touched. NoServer: kmscap can't be reached. Failed: no such monitor,
+// or it is off.
+Status monitor_size(const Options& options, int& width, int& height, std::string* monitor = nullptr);
+
 // Text of the last error, for logs.
 const std::string& last_error();
 

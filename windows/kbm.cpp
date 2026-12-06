@@ -13,9 +13,15 @@
 static HHOOK g_keyboardHook = NULL;
 static HHOOK g_mouseHook = NULL;
 static POINT lastPosition = { 0, 0 };
-static DWORD lastSwapTime = 0;
-const DWORD SWAP_INTERVAL_MS = 8;//8;  // ~120Hz publish rate
+// Wheel notches accumulate here until telemetry takes them, so each is sent exactly once
 static std::atomic<int32_t> g_pendingWheelDelta{ 0 };
+
+int16_t TakeWheelDelta() {
+    int32_t d = g_pendingWheelDelta.exchange(0);
+    if (d > INT16_MAX) d = INT16_MAX;
+    if (d < INT16_MIN) d = INT16_MIN;
+    return (int16_t)d;
+}
 //=============================================================================
 // KEY MAPPING
 //=============================================================================
@@ -72,21 +78,15 @@ static int GetLinuxKeyCode(int winVkCode) {
 }
 
 //=============================================================================
-// SWAP HELPER - call periodically to publish
+// PUBLISH - every hook event, so telemetry always sends the newest state
 //=============================================================================
 
+// No time throttle: GetTickCount64 only advances every ~15.6ms, which turned an "8ms"
+// throttle into one that beat against telemetry's sleep and dropped the final position
+// when the mouse stopped. Copying a KbmData per event is cheap.
 static void TrySwap() {
-    DWORD now = GetTickCount64();
-    if (now - lastSwapTime >= SWAP_INTERVAL_MS) {
-        // Grab accumulated wheel delta before swap
-        g_kbm.back()->wheelDelta = g_pendingWheelDelta.exchange(0);
-
-        g_kbm.swap();
-        *g_kbm.back() = *g_kbm.front();
-        g_kbm.back()->wheelDelta = 0;  // Don't carry over
-
-        lastSwapTime = now;
-    }
+    g_kbm.swap();
+    *g_kbm.back() = *g_kbm.front();
 }
 
 //=============================================================================
@@ -218,7 +218,6 @@ void StopKbmHook() {
 
 void StartKbmHook() {
     lastPosition = { 0, 0 };
-    lastSwapTime = 0;
 
     std::cout << "Installing hooks..." << std::endl;
     if (!InstallHooks()) {

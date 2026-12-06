@@ -146,8 +146,8 @@ void drop_pending() {
 
 // Reads one packet. Returns 1 for a message, 0 if none came within timeout_ms, or -errno when
 // the connection is gone.
-int recv_msg(Msg& m, int timeout_ms) {
-    pollfd p{g.sock, POLLIN, 0};
+int recv_msg(int sock, Msg& m, int timeout_ms) {
+    pollfd p{sock, POLLIN, 0};
     int r;
     do {
         r = poll(&p, 1, timeout_ms);
@@ -156,7 +156,7 @@ int recv_msg(Msg& m, int timeout_ms) {
     if (r == 0) return 0;
 
     m.data.resize(sizeof(kmscap_monitor_list) + 64);  // the largest message, with room to spare
-    const ssize_t n = kmscap_recv(g.sock, m.data.data(), m.data.size(), m.fds, KMSCAP_MAX_BUFFERS, &m.nfds,
+    const ssize_t n = kmscap_recv(sock, m.data.data(), m.data.size(), m.fds, KMSCAP_MAX_BUFFERS, &m.nfds,
                                   MSG_DONTWAIT);
     if (n == -EAGAIN) return 0;
     if (n == -EMSGSIZE) {  // not a message we know; kmscap_recv already closed its fds
@@ -176,12 +176,12 @@ std::string server_error(const Msg& m) {
 
 // Waits for a reply of one type, dropping anything else that comes first. An ERROR ends the
 // wait: kmscap refused the request.
-Status wait_for(uint16_t type, size_t size, Msg& out) {
+Status wait_for(int sock, uint16_t type, size_t size, Msg& out) {
     const int64_t until = now_ms() + kReplyTimeoutMs;
     for (;;) {
         const int64_t left = until - now_ms();
         if (left <= 0) return fail(Status::NoServer, "no reply from kmscap");
-        const int r = recv_msg(out, static_cast<int>(left));
+        const int r = recv_msg(sock, out, static_cast<int>(left));
         if (r < 0) return fail(Status::NoServer, "kmscap closed the connection");
         if (r == 0) continue;
         if (out.is(KMSCAP_MSG_ERROR, sizeof(kmscap_error))) {
@@ -193,8 +193,8 @@ Status wait_for(uint16_t type, size_t size, Msg& out) {
     }
 }
 
-std::vector<std::string> socket_paths() {
-    if (!g.opt.socket.empty()) return {g.opt.socket};
+std::vector<std::string> socket_paths(const Options& opt) {
+    if (!opt.socket.empty()) return {opt.socket};
     std::vector<std::string> paths;
     const char* rd = std::getenv("XDG_RUNTIME_DIR");
     if (rd && *rd) paths.push_back(std::string(rd) + "/" KMSCAP_SOCKET_NAME);
@@ -218,30 +218,48 @@ int connect_to(const std::string& path) {
     return s;
 }
 
-// Connects (again), says HELLO and sends START. Returns once STARTED arrives; BUFFERS follows.
-Status open_stream(uint32_t transport) {
-    disconnect();
-
+// Connects to the first socket kmscap answers on and says HELLO. Returns the socket, or -1
+// with the reason in status.
+int connect_hello(const Options& opt, Status& status) {
+    int sock = -1;
     std::string tried;
-    for (const std::string& path : socket_paths()) {
+    for (const std::string& path : socket_paths(opt)) {
         const int s = connect_to(path);
         if (s >= 0) {
-            g.sock = s;
+            sock = s;
             break;
         }
         tried += (tried.empty() ? "" : ", ") + path + " (" + std::strerror(-s) + ")";
     }
-    if (g.sock < 0) return fail(Status::NoServer, "cannot connect to kmscap at " + tried + ". Is kmscap running?");
+    if (sock < 0) {
+        status = fail(Status::NoServer, "cannot connect to kmscap at " + tried + ". Is kmscap running?");
+        return -1;
+    }
 
     kmscap_hello hello{};
     kmscap_init_header(&hello.h, KMSCAP_MSG_HELLO, sizeof(hello));
     hello.client_version = KMSCAP_PROTOCOL_VERSION;
-    if (kmscap_send(g.sock, &hello, sizeof(hello), nullptr, 0) != 0)
-        return fail(Status::NoServer, "cannot send to kmscap");
     Msg m;
-    Status s = wait_for(KMSCAP_MSG_HELLO_REPLY, sizeof(kmscap_hello_reply), m);
-    if (s != Status::Ok) return s;
+    if (kmscap_send(sock, &hello, sizeof(hello), nullptr, 0) != 0)
+        status = fail(Status::NoServer, "cannot send to kmscap");
+    else
+        status = wait_for(sock, KMSCAP_MSG_HELLO_REPLY, sizeof(kmscap_hello_reply), m);
+    if (status != Status::Ok) {
+        close(sock);
+        return -1;
+    }
+    return sock;
+}
 
+// Connects (again), says HELLO and sends START. Returns once STARTED arrives; BUFFERS follows.
+Status open_stream(uint32_t transport) {
+    disconnect();
+
+    Status s = Status::Ok;
+    g.sock = connect_hello(g.opt, s);
+    if (g.sock < 0) return s;
+
+    Msg m;
     kmscap_start st{};
     kmscap_init_header(&st.h, KMSCAP_MSG_START, sizeof(st));
     std::snprintf(st.monitor, sizeof(st.monitor), "%s", g.opt.monitor.c_str());
@@ -251,7 +269,7 @@ Status open_stream(uint32_t transport) {
                (g.opt.every_vblank ? static_cast<uint32_t>(KMSCAP_START_EVERY_VBLANK) : 0u);
     st.max_fps = g.opt.max_fps;
     if (kmscap_send(g.sock, &st, sizeof(st), nullptr, 0) != 0) return fail(Status::NoServer, "cannot send to kmscap");
-    s = wait_for(KMSCAP_MSG_STARTED, sizeof(kmscap_started), m);
+    s = wait_for(g.sock, KMSCAP_MSG_STARTED, sizeof(kmscap_started), m);
     if (s != Status::Ok) return s;
 
     const auto* started = reinterpret_cast<const kmscap_started*>(m.data.data());
@@ -428,7 +446,7 @@ Status start(const Options& options, StreamInfo* info) {
             return fail(Status::NoBuffers, "kmscap sent no frame buffers");
         }
         Msg m;
-        const int r = recv_msg(m, static_cast<int>(left));
+        const int r = recv_msg(g.sock, m, static_cast<int>(left));
         if (r < 0) {
             disconnect();
             return fail(Status::NoServer, "kmscap closed the connection");
@@ -467,7 +485,7 @@ Status get_frame(Frame& out, int timeout_ms) {
         // Drain everything already queued (wait 0); wait for more only while nothing is pending.
         const int wait = g.have_pending ? 0 : static_cast<int>(std::max<int64_t>(until - now_ms(), 0));
         Msg m;
-        const int r = recv_msg(m, wait);
+        const int r = recv_msg(g.sock, m, wait);
         if (r < 0) {
             disconnect();
             return fail(Status::NoServer, "lost the connection to kmscap");
@@ -503,6 +521,43 @@ void stop() {
     g.width = g.height = 0;
     g.seq = 0;
     g.cursor = false;
+}
+
+Status monitor_size(const Options& options, int& width, int& height, std::string* monitor) {
+    Status s = Status::Ok;
+    const int sock = connect_hello(options, s);
+    if (sock < 0) return s;
+
+    kmscap_header req{};
+    kmscap_init_header(&req, KMSCAP_MSG_LIST_MONITORS, sizeof(req));
+    Msg m;
+    if (kmscap_send(sock, &req, sizeof(req), nullptr, 0) != 0)
+        s = fail(Status::NoServer, "cannot send to kmscap");
+    else
+        s = wait_for(sock, KMSCAP_MSG_MONITOR_LIST, sizeof(kmscap_monitor_list), m);
+    close(sock);
+    if (s != Status::Ok) return s;
+
+    // Same choice START makes: the DEFAULT-flagged monitor for an empty name, else the one named
+    // "NAME" or "cardN:NAME".
+    const auto* list = reinterpret_cast<const kmscap_monitor_list*>(m.data.data());
+    const uint32_t count = std::min<uint32_t>(list->count, KMSCAP_MAX_MONITORS);
+    for (uint32_t i = 0; i < count; ++i) {
+        const kmscap_monitor_info& mi = list->monitors[i];
+        const std::string name = fixed(mi.name);
+        const bool hit = options.monitor.empty()
+                             ? (mi.flags & KMSCAP_MONITOR_DEFAULT) != 0
+                             : (options.monitor == name || options.monitor == fixed(mi.card) + ":" + name);
+        if (!hit) continue;
+        if (!(mi.flags & KMSCAP_MONITOR_ACTIVE) || mi.width == 0 || mi.height == 0)
+            return fail(Status::Failed, "monitor " + name + " is off");
+        width = static_cast<int>(mi.width);
+        height = static_cast<int>(mi.height);
+        if (monitor) *monitor = name;
+        return Status::Ok;
+    }
+    return fail(Status::Failed, options.monitor.empty() ? "kmscap reports no active monitor"
+                                                        : "kmscap has no monitor " + options.monitor);
 }
 
 const std::string& last_error() { return g.error; }

@@ -11,11 +11,9 @@
 #include "protocol.h"
 
 // Coordinate space of the mouse positions Windows sends: windows/kbm.cpp scales the cursor
-// position inside the viewport to g_config->linuxWidth x linuxHeight, which windows/config.cpp
-// fixes at 1920x1080. Keep these equal to those. The compositor stretches this range over the
-// real screen, so the Linux resolution itself does not matter.
-constexpr int kPointerWidth  = 1920;
-constexpr int kPointerHeight = 1080;
+// position inside the viewport to the linWidth x linHeight this side sent in the handshake.
+// The pointer device must use that same range (see initInputDevice). The compositor stretches
+// the range over the real screen; the size only sets the precision.
 
 // Keyboard and mouse input through /dev/uinput. No X11: works under Xorg and Wayland alike.
 //
@@ -29,6 +27,7 @@ class InputDevice {
 private:
     int kbd;  // keyboard device fd, -1 if unavailable
     int ptr;  // pointer device fd, -1 if unavailable
+    int width, height;  // absolute pointer range, = the size Windows scales to
 
     static input_event event(uint16_t type, uint16_t code, int32_t value) {
         input_event ev;
@@ -68,7 +67,9 @@ private:
     }
 
 public:
-    InputDevice() {
+    InputDevice(int pointerWidth, int pointerHeight)
+        : width(pointerWidth > 0 ? pointerWidth : 1920),
+          height(pointerHeight > 0 ? pointerHeight : 1080) {
         kbd = open("/dev/uinput", O_WRONLY | O_NONBLOCK);
         ptr = open("/dev/uinput", O_WRONLY | O_NONBLOCK);
         if (kbd < 0 || ptr < 0) {
@@ -106,10 +107,10 @@ public:
             memset(&abs, 0, sizeof(abs));
             abs.code = ABS_X;
             abs.absinfo.minimum = 0;
-            abs.absinfo.maximum = kPointerWidth - 1;
+            abs.absinfo.maximum = width - 1;
             ioctl(ptr, UI_ABS_SETUP, &abs);
             abs.code = ABS_Y;
-            abs.absinfo.maximum = kPointerHeight - 1;
+            abs.absinfo.maximum = height - 1;
             ioctl(ptr, UI_ABS_SETUP, &abs);
 
             create(ptr, "KalleSync Pointer", 0x5679);
@@ -152,12 +153,12 @@ public:
         emit(ptr, &ev, 1);
     }
 
-    // Moves the pointer to (x, y) in the kPointerWidth x kPointerHeight space
+    // Moves the pointer to (x, y) in the width x height space
     void moveMouseAbsolute(int x, int y) {
         if (x < 0) x = 0;
         if (y < 0) y = 0;
-        if (x > kPointerWidth - 1)  x = kPointerWidth - 1;
-        if (y > kPointerHeight - 1) y = kPointerHeight - 1;
+        if (x > width - 1)  x = width - 1;
+        if (y > height - 1) y = height - 1;
         input_event evs[2] = { event(EV_ABS, ABS_X, x), event(EV_ABS, ABS_Y, y) };
         emit(ptr, evs, 2);
     }
@@ -170,8 +171,11 @@ public:
     }
 };
 
+// Creates the virtual devices with the pointer range sent to Windows in the handshake.
+// Call once before the telemetry loop; takes ~1s (waits for udev/compositor).
+void initInputDevice(int pointerWidth, int pointerHeight);
 InputDevice* getInputDevice();
 void sendMouseButtons(int button, bool isDown);
-void moveMouse(int x, int y);  // absolute position, in Windows' 1920x1080 coordinate space
+void moveMouse(int x, int y);  // absolute position, in the handshake's linWidth x linHeight space
 void sendKeys(int keyCode, bool isDown);
 void scrollWheel(int16_t scrollAmount);

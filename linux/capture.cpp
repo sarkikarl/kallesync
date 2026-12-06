@@ -22,6 +22,16 @@ static inline void publishState(ThreadState s, AppErr e) {
     *g_linuxState.back() = *g_linuxState.front();
 }
 
+kmscapture::Options captureOptions() {
+    kmscapture::Options opts;
+    opts.socket = "/run/kmscap/kmscap.sock";  // kmscap runs as root (kmscap.service)
+    // opts.monitor stays empty: kmscap's default, the first active monitor on a real GPU
+    // (BMC VGA outputs such as mgag200 come last)
+    opts.every_vblank = true;  // a fresh picture every refresh, as when the screen was grabbed
+                               // every loop; also catches Xorg drawing without page flips
+    return opts;
+}
+
 void capture() {
     publishState(TS_RUNNING, AE_NONE);
 
@@ -30,12 +40,8 @@ void capture() {
     // Connect to kmscap and start the stream. The error codes are the ones Windows already
     // knows: AE_DISPLAY = kmscap not reachable or it refused, AE_SHM = kmscap's frame
     // buffers unusable.
-    kmscapture::Options opts;
-    opts.socket = "/run/kmscap/kmscap.sock";  // kmscap runs as root (kmscap.service)
-    opts.every_vblank = true;  // a fresh picture every refresh, as when the screen was grabbed
-                               // every loop; also catches Xorg drawing without page flips
     kmscapture::StreamInfo info;
-    kmscapture::Status started = kmscapture::start(opts, &info);
+    kmscapture::Status started = kmscapture::start(captureOptions(), &info);
     if (started != kmscapture::Status::Ok) {
         publishState(TS_ERROR, started == kmscapture::Status::NoBuffers ? AE_SHM : AE_DISPLAY);
         printf("Capture: kmscap start failed: %s\n", kmscapture::last_error().c_str());
@@ -57,9 +63,10 @@ void capture() {
     while (g_winState.front()->captureCmd != KCMD_STOP) {
         const CaptureConfig* cfg = g_captureData.front();
 
-        // Newest picture, without waiting. Cursor already drawn in.
+        // Newest picture; waits for the next one if none is queued (every_vblank: one per
+        // refresh), so this paces the loop instead of a fixed sleep. Cursor already drawn in.
         kmscapture::Frame shot;
-        kmscapture::Status got = kmscapture::get_frame(shot, 0);
+        kmscapture::Status got = kmscapture::get_frame(shot, 100);
         if (got == kmscapture::Status::NoFrame) {
             // No picture yet (stream just started, or the monitor is off): nothing to send
             usleep(cfg->delay);
@@ -102,8 +109,6 @@ void capture() {
             g_linuxState.back()->error = AE_NONE;
         g_linuxState.swap();
         *g_linuxState.back() = *g_linuxState.front();
-
-        usleep(cfg->delay);
     }
 
     publishState(TS_STOPPING, AE_NONE);

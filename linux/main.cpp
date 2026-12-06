@@ -25,6 +25,7 @@
 #include <cstring>
 #include <unistd.h>
 #include <sys/socket.h>
+#include "getres.hpp"
 
 //=============================================================================
 // GLOBALS
@@ -70,10 +71,29 @@ static bool loadAuthKey(uint8_t auth_key[crypto::KEY_SIZE]) {
 
 static SessionInfo g_sessionInfo;
 
+
+// Step 4 goes out encrypted with auth_key. Random counter so the nonce never repeats.
+static void sendConfig(const HandshakeConfig& cfg, const uint8_t* key, udpClient& client) {
+    uint8_t out[sizeof(HandshakeConfig) + crypto::OVERHEAD];
+    uint64_t counter;
+    crypto::gen_random(reinterpret_cast<uint8_t*>(&counter), sizeof(counter));
+    size_t n = crypto::encrypt_packet(key, counter, 98,
+                                      reinterpret_cast<const uint8_t*>(&cfg), sizeof(cfg), out);
+    udpSend(reinterpret_cast<const char*>(out), n, client);
+}
+
+static bool handshakeInner(udpServer& server, udpClient& client, uint8_t* auth_key);
+
+// Loads auth_key, runs the handshake, and wipes the key on every exit path.
 static bool handshake(udpServer& server, udpClient& client) {
     uint8_t auth_key[crypto::KEY_SIZE];
     if (!loadAuthKey(auth_key)) return false;
+    bool ok = handshakeInner(server, client, auth_key);
+    explicit_bzero(auth_key, sizeof(auth_key));
+    return ok;
+}
 
+static bool handshakeInner(udpServer& server, udpClient& client, uint8_t* auth_key) {
     printf("Waiting for Windows hello on port %u...\n", g_config->handshakePortRec);
 
     // Step 1: Wait for "KALLE\0\0\0" hello from Windows
@@ -89,7 +109,7 @@ static bool handshake(udpServer& server, udpClient& client) {
     crypto::gen_challenge(chall.challenge);
     udpSend(reinterpret_cast<const char*>(&chall), sizeof(chall), client);
 
-    // Step 3: Receive HMAC response + encrypted credentials
+    // Step 3: Receive HMAC response + encrypted credentials + Windows' listen ports
     while (!udpServerGet(server)) { usleep(1000); }
     if (server.bytesReceived < (int)sizeof(HandshakeResponse)) {
         printf("Handshake: response too short\n");
@@ -104,11 +124,14 @@ static bool handshake(udpServer& server, udpClient& client) {
         HandshakeConfig reject = {};
         reject.auth_ok = 0;
         reject.login_ok = 0;
-        udpSend(reinterpret_cast<const char*>(&reject), sizeof(reject), client);
+        sendConfig(reject, auth_key, client);
         return false;
     }
 
     printf("Handshake: HMAC verified — decrypting login credentials...\n");
+
+    // Windows picked these ports; Linux sends to them
+    setWinPorts(resp.winKbmRecv, resp.winAudio, resp.winDisplay);
 
     // Step 5: Decrypt login credentials from the response
     g_sessionKeys = crypto::gen_session_keys();
@@ -116,10 +139,15 @@ static bool handshake(udpServer& server, udpClient& client) {
     HandshakeConfig cfg = {};
     cfg.auth_ok = 1;
     cfg.kbmSend  = g_config->toWin.kbmSendPort;
-    cfg.kbmRecv  = g_config->toWin.kbmRecvPort;
-    cfg.audio    = g_config->toWin.audioPort;
-    cfg.display  = g_config->toWin.displayPort;
     cfg.keys     = g_sessionKeys;
+
+    if (resp.login_enc_len > sizeof(resp.login_enc)) {
+        printf("Handshake: bad login length\n");
+        cfg.login_ok = 0;
+        cfg.login_error = LE_BAD_CREDS;
+        sendConfig(cfg, auth_key, client);
+        return false;
+    }
 
     uint8_t login_dec[sizeof(LoginRequest)];
     size_t login_dec_len = crypto::decrypt_packet(
@@ -127,14 +155,11 @@ static bool handshake(udpServer& server, udpClient& client) {
         resp.login_enc, resp.login_enc_len,
         login_dec);
 
-    // Done with auth_key
-    explicit_bzero(auth_key, sizeof(auth_key));
-
     if (login_dec_len != sizeof(LoginRequest)) {
         printf("Handshake: failed to decrypt login credentials\n");
         cfg.login_ok = 0;
         cfg.login_error = LE_BAD_CREDS;
-        udpSend(reinterpret_cast<const char*>(&cfg), sizeof(cfg), client);
+        sendConfig(cfg, auth_key, client);
         return false;
     }
 
@@ -152,7 +177,7 @@ static bool handshake(udpServer& server, udpClient& client) {
         explicit_bzero(req.password, sizeof(req.password));
         cfg.login_ok = 0;
         cfg.login_error = LE_BAD_CREDS;
-        udpSend(reinterpret_cast<const char*>(&cfg), sizeof(cfg), client);
+        sendConfig(cfg, auth_key, client);
         return false;
     }
     explicit_bzero(req.password, sizeof(req.password));
@@ -165,25 +190,45 @@ static bool handshake(udpServer& server, udpClient& client) {
         if (!gdmStartSession(req.username)) {
             cfg.login_ok = 0;
             cfg.login_error = LE_SESSION_FAIL;
-            udpSend(reinterpret_cast<const char*>(&cfg), sizeof(cfg), client);
+            sendConfig(cfg, auth_key, client);
             return false;
         }
         if (!waitForSession(req.username, g_sessionInfo, 60)) {
             gdmCleanupAutologin();
             cfg.login_ok = 0;
             cfg.login_error = LE_TIMEOUT;
-            udpSend(reinterpret_cast<const char*>(&cfg), sizeof(cfg), client);
+            sendConfig(cfg, auth_key, client);
             return false;
         }
         gdmCleanupAutologin();
     }
 
     applySessionEnv(g_sessionInfo);
+
+    // Size of the monitor capture streams, asked from kmscap now that the session's display is
+    // up (autologin can change the mode). Windows scales the mouse to it.
+    uint16_t w = 1920, h = 1080;   // fallback
+    if (!getScreenSize(w, h)){
+        printf("Handshake: couldn't read screen size, using 1920x1080\n");
+        std::cout << "do you want to continure?(y/n)\n";
+        char c;
+        std::cin >> c;
+        if(c != 'y'){
+            exit(1);
+        }
+    }
+    cfg.linWidth  = w;
+    cfg.linHeight = h;
+
+    // Pointer range must match the size Windows will scale the mouse to.
+    // Created now, not on the first mouse packet, because creation blocks for ~1s.
+    initInputDevice(w, h);
+
     cfg.login_ok = 1;
     cfg.login_error = LE_NONE;
 
-    // Step 8: Send config with session keys + login success
-    udpSend(reinterpret_cast<const char*>(&cfg), sizeof(cfg), client);
+    // Step 8: Send encrypted config with session keys + login success
+    sendConfig(cfg, auth_key, client);
     printf("Handshake complete — authenticated, logged in, session keys active.\n");
     return true;
 }
@@ -240,7 +285,7 @@ static const char* aeName(uint8_t e) {
 int main(int argc, char** argv) {
     signal(SIGINT, signalHandler);
 
-    InitConfig();
+    udpServer tServer = InitConfig();
     InitThreadStructures();
 
     g_linuxState.back()->mainState = TS_RUNNING;
@@ -270,7 +315,6 @@ int main(int argc, char** argv) {
                       g_sessionInfo.pulse_server.c_str());
 
     // --- Telemetry loop ---
-    udpServer tServer = udpServerStart("any", g_config->toWin.kbmSendPort, 1024);
     udpClient tClient = udpClientStart(IntToIp(g_config->winIp).c_str(),
                                        g_config->toWin.kbmRecvPort);
 

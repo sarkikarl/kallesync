@@ -76,6 +76,8 @@ udpServer udpServerStart(const char* ip, uint16_t port, uint32_t buffersize) {
 
     if (bind(out.in, (sockaddr*)&out.serverHint, sizeof(out.serverHint)) == SOCKET_ERROR) {
         std::cout << "Can't bind Socket: " << WSAGetLastError() << endl;
+        closesocket(out.in);
+        out.in = INVALID_SOCKET;
         return out;
     }
     //out.client;
