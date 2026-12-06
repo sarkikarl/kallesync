@@ -20,13 +20,13 @@
 static HANDLE g_iocp = NULL;
 static SOCKET g_sock = INVALID_SOCKET;
 
-void renderFrame(const std::vector<uint8_t>& rawFrame);
+void renderFrame(const std::vector<uint8_t>& rawFrame, int width, int height);
 
 struct FrameState {
     std::vector<unsigned char> data;
     std::vector<bool> chunk_received;
-    int width = 1920;
-    int height = 1080;
+    int width = 0;   // set by the frame's metadata packet
+    int height = 0;
     int pixel_format = TJPF_RGBA;
     uint32_t total_chunks = 0;
     uint32_t received_chunks = 0;
@@ -113,7 +113,7 @@ static void processCompleteFrame(uint32_t iteration) {
     }
     auto decompressed = decompress_frame(jpeg, frame.width, frame.height, frame.pixel_format);
     if (!decompressed.empty()) {
-        renderFrame(decompressed);
+        renderFrame(decompressed, frame.width, frame.height);
     }
     resetFrame(iteration);
 }

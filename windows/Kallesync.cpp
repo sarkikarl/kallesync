@@ -10,6 +10,7 @@
 #include <iostream>
 #include <random>
 #include <cmath>
+#include <cstdio>
 #include "udpViewPort.h"
 #include "VeiwportTracking.h"
 #include "kbm.h"
@@ -28,9 +29,10 @@ using namespace DirectX;
 #pragma comment(lib, "dxgi.lib")
 #pragma comment(lib, "d3dcompiler.lib")
 
-// Frame dimensions
-const int RAW_WIDTH = 1920;
-const int RAW_HEIGHT = 1080;
+// Size of the textures frames are copied into. 0 until the first frame arrives;
+// renderFrame recreates the textures when a frame of another size comes in.
+static UINT texWidth = 0;
+static UINT texHeight = 0;
 
 // Window state
 RECT windowRect;
@@ -71,10 +73,10 @@ struct Vertex {
 // Function prototypes
 bool InitializeWindow(HINSTANCE hInstance, int nCmdShow);
 bool InitializeDirectX();
-bool InitializeTextures();
+bool InitializeTextures(UINT width, UINT height);
 bool InitializeShaders();
 bool CreateFullscreenQuad();
-std::vector<uint8_t> generateSimulationData();
+std::vector<uint8_t> generateSimulationData(int width, int height);
 void ToggleFullscreen();
 
 LRESULT CALLBACK WindowProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam);
@@ -203,12 +205,18 @@ bool InitializeDirectX() {
     return true;
 }
 
-bool InitializeTextures() {
+// (Re)creates the render and staging textures at width x height.
+bool InitializeTextures(UINT width, UINT height) {
     HRESULT hr;
 
+    if (pRenderSRV)      { pRenderSRV->Release();      pRenderSRV = nullptr; }
+    if (pRenderTexture)  { pRenderTexture->Release();  pRenderTexture = nullptr; }
+    if (pStagingTexture) { pStagingTexture->Release(); pStagingTexture = nullptr; }
+    texWidth = texHeight = 0;
+
     D3D11_TEXTURE2D_DESC textureDesc = {};
-    textureDesc.Width = RAW_WIDTH;
-    textureDesc.Height = RAW_HEIGHT;
+    textureDesc.Width = width;
+    textureDesc.Height = height;
     textureDesc.MipLevels = 1;
     textureDesc.ArraySize = 1;
     textureDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -238,6 +246,8 @@ bool InitializeTextures() {
     hr = pDevice->CreateTexture2D(&textureDesc, nullptr, &pStagingTexture);
     if (FAILED(hr)) return false;
 
+    texWidth = width;
+    texHeight = height;
     return true;
 }
 
@@ -358,14 +368,27 @@ bool CreateFullscreenQuad() {
     return true;
 }
 
-void renderFrame(const std::vector<uint8_t>& rawFrame) {
-    if (!pStagingTexture || !pRenderTexture) return;
+// Draws one decoded frame: width x height, 4 bytes per pixel. The textures follow the
+// frame size, so any Linux resolution works, including a mode change mid-session.
+void renderFrame(const std::vector<uint8_t>& rawFrame, int width, int height) {
+    if (width <= 0 || height <= 0
+        || width > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION
+        || height > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION) return;
+    const size_t srcRowPitch = (size_t)width * 4;
+    if (rawFrame.size() < srcRowPitch * height) return;
+
+    if ((UINT)width != texWidth || (UINT)height != texHeight) {
+        if (!InitializeTextures((UINT)width, (UINT)height)) {
+            printf("Viewport: couldn't create %dx%d textures\n", width, height);
+            return;
+        }
+        printf("Viewport: frame size %dx%d\n", width, height);
+    }
 
     D3D11_MAPPED_SUBRESOURCE mappedResource;
     HRESULT hr = pDeviceContext->Map(pStagingTexture, 0, D3D11_MAP_WRITE, 0, &mappedResource);
     if (SUCCEEDED(hr)) {
-        const size_t srcRowPitch = RAW_WIDTH * 4;
-        for (int y = 0; y < RAW_HEIGHT; y++) {
+        for (int y = 0; y < height; y++) {
             memcpy(
                 static_cast<uint8_t*>(mappedResource.pData) + y * mappedResource.RowPitch,
                 rawFrame.data() + y * srcRowPitch,
@@ -397,23 +420,23 @@ void renderFrame(const std::vector<uint8_t>& rawFrame) {
     pSwapChain->Present(1, 0);
 }
 
-std::vector<uint8_t> generateSimulationData() {
+std::vector<uint8_t> generateSimulationData(int width, int height) {
     static int frameCount = 0;
     frameCount++;
 
-    std::vector<uint8_t> frame(RAW_WIDTH * RAW_HEIGHT * 4);
+    std::vector<uint8_t> frame((size_t)width * height * 4);
 
     int patternType = (frameCount / 100) % 4;
 
-    for (int y = 0; y < RAW_HEIGHT; y++) {
-        for (int x = 0; x < RAW_WIDTH; x++) {
+    for (int y = 0; y < height; y++) {
+        for (int x = 0; x < width; x++) {
             uint8_t r, g, b;
 
             switch (patternType) {
             case 0:
-                r = static_cast<uint8_t>((x * 255) / RAW_WIDTH);
-                g = static_cast<uint8_t>((y * 255) / RAW_HEIGHT);
-                b = static_cast<uint8_t>(((x + y + frameCount) * 255) / (RAW_WIDTH + RAW_HEIGHT));
+                r = static_cast<uint8_t>((x * 255) / width);
+                g = static_cast<uint8_t>((y * 255) / height);
+                b = static_cast<uint8_t>(((x + y + frameCount) * 255) / (width + height));
                 break;
 
             case 1:
@@ -429,8 +452,8 @@ std::vector<uint8_t> generateSimulationData() {
 
             case 2:
             {
-                int centerX = RAW_WIDTH / 2;
-                int centerY = RAW_HEIGHT / 2;
+                int centerX = width / 2;
+                int centerY = height / 2;
                 float dx = static_cast<float>(x - centerX);
                 float dy = static_cast<float>(y - centerY);
                 float distance = sqrt(dx * dx + dy * dy);
@@ -450,7 +473,7 @@ std::vector<uint8_t> generateSimulationData() {
                 break;
             }
 
-            int idx = (y * RAW_WIDTH + x) * 4;
+            int idx = (y * width + x) * 4;
             frame[idx + 0] = r;
             frame[idx + 1] = g;
             frame[idx + 2] = b;
@@ -466,7 +489,7 @@ bool InitializeViewport(HINSTANCE hInstance, int nCmdShow) {
     if (!InitializeDirectX()) return false;
     if (!InitializeShaders()) return false;
     if (!CreateFullscreenQuad()) return false;
-    if (!InitializeTextures()) return false;
+    // Textures are created by renderFrame once the first frame's size is known.
     return true;
 }
 

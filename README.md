@@ -62,21 +62,32 @@ Check that kmscap can see your monitors: `sudo kmscap --check`.
 ### 2. Windows viewer
 1. Install [libjpeg-turbo](https://libjpeg-turbo.org/) (64-bit) to `C:\libjpeg-turbo64`.
 2. Open `windows/Kallesync.vcxproj` in Visual Studio 2022.
-3. Build **Release | x64** and run it. Enter the same password you gave `setup_auth`, then your Linux username and password.
+3. Build **Release | x64** and run it. On first run it asks for the Linux machine's IP and saves it to `settings.kalle`. Then enter the same password you gave `setup_auth`, and your Linux username and password.
 
 ## Configuration
-The addresses and ports are currently set in code:
+Each side reads a `settings.kalle` file with one `key=value` per line (`#` starts a comment). Nothing needs to be changed in code.
 
-| Setting | Where | Default |
+**Linux:** `linux/settings.kalle`. The first run of `kallesync` (service or `start.sh`) creates it with the defaults. Set `winIp` to the Windows machine's address, then restart (`sudo systemctl restart kallesync`).
+
+| Key | Default | Meaning |
 |---|---|---|
-| Windows IP (Linux side) | `linux/config.cpp` | `192.168.1.101` |
-| Linux IP (Windows side) | `windows/config.cpp` | `192.168.1.69` |
-| Handshake ports | `linux/config.cpp` | 55070 (recv) / 55071 (send) |
-| Telemetry / KBM ports | `linux/config.cpp` | 55079 / 55080 |
-| Audio port | `linux/config.cpp` | 55069 |
-| Display port | `linux/config.cpp` | 55059 |
+| `winIp` | `192.168.1.101` | Windows machine's IP |
+| `handshakePortRec` | 55070 | Linux listens for the handshake here |
+| `handshakePortSend` | 55071 | Linux sends its handshake replies to this port on Windows |
 
-Change these to match your network before you build. Moving them to a config file is tracked in [TODO/001](TODO/001-hardcoded-ip-addresses.md).
+**Windows:** `settings.kalle` in the folder the viewer is started from. When running from Visual Studio, that is the `windows/` project folder. If the file is missing, the viewer asks for the Linux IP (Enter keeps the default) and writes it.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `linuxIp` | `192.168.1.69` | Linux machine's IP |
+| `handshakePortRec` | 55071 | must match Linux `handshakePortSend` |
+| `handshakePortSend` | 55070 | must match Linux `handshakePortRec` |
+
+Everything else is set up at connect time:
+- **Stream ports.** Windows picks free ports for the display, audio and input streams, and Linux picks one for telemetry, all from 49152–65535. They are swapped in the handshake. A firewall between the two machines must allow UDP on the two handshake ports and on 49152–65535.
+- **Screen size.** Linux sends its screen size in the handshake, which is used for mouse scaling. The viewer sizes its picture from each frame, so any Linux resolution works.
+
+The Linux file also lists `kbmRecvPort`, `audioPort`, `displayPort` and `startMain`. The handshake replaces the three ports, and `startMain` is not used yet, so changing them has no effect. Leftovers are tracked in [TODO/001](TODO/001-hardcoded-ip-addresses.md).
 
 ## How it works
 1. **Handshake.** Windows sends `KALLE` hello. Linux replies with a random challenge. Windows answers with `HMAC-SHA256(SHA256(password), challenge)` and its Linux login, encrypted.
