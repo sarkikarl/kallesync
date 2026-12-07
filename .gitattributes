@@ -1,0 +1,10 @@
+# Text files are stored and checked out with LF on every platform. MSVC, the resource
+# compiler and Visual Studio all read LF, and a Windows build from a share sees the same
+# files as Linux.
+* text=auto eol=lf
+
+# Visual Studio's resource editor writes CRLF; checking it out that way keeps its saves
+# from showing as a change.
+*.rc  text eol=crlf
+
+*.ico binary
