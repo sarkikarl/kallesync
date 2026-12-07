@@ -16,6 +16,7 @@ cat > .vscode/c_cpp_properties.json << EOF
             "includePath": [
                 "\${workspaceFolder}/**",
                 "\${workspaceFolder}/kmscap/protocol",
+                "\${workspaceFolder}/../shared",
                 "/usr/include"
             ],
             "defines": [],

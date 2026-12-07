@@ -1,14 +1,19 @@
 # shared/
 
-Planned home for code used by both `linux/` and `windows/`. It is empty for now, so both sides keep their own copies and build exactly as before.
+Code that `linux/` and `windows/` both build. Both sides compile these files from here, so there is only one copy and the wire protocol can't drift apart between them.
 
-Candidates to move here (see [TODO/003](../TODO/003-deduplicate-shared-code.md) and [TODO/004](../TODO/004-crypto-folder-duplicated.md)):
-
-| File | Linux vs Windows |
+| File | What it is |
 |---|---|
-| `udpClient.h/.cpp`, `udpServer.h/.cpp` | identical |
-| `protocol.h` | 3 differences: `sscanf` vs `sscanf_s`, a comment, and a `CursorInfo` struct only in the Windows copy |
-| `threadStructures.h/.cpp` | partly shared |
-| `crypto/` | Windows uses the root `crypto/`, Linux its own copy in `linux/crypto/` |
+| `protocol.h` | Wire structs and enums. A `static_assert` checks the size of every struct sent over the network. |
+| `udpClient.h/.cpp`, `udpServer.h/.cpp` | UDP send/receive wrappers over Winsock and BSD sockets. |
 
-`config.h`, `kbm.h` and `audio.h` have the same names on both sides but different contents, so they stay where they are.
+How each side finds them:
+- **Linux:** `compile.sh` passes `-I../shared` and compiles `../shared/*.cpp`.
+- **Windows:** `Kallesync.vcxproj` lists the files as `..\shared\...`, and every configuration has `$(ProjectDir)..\shared` in AdditionalIncludeDirectories.
+
+Code here uses `#ifdef _WIN32` where the platforms differ. Build both sides after changing anything in this folder.
+
+These files are still separate on each side:
+- `threadStructures.h/.cpp`: only the `SwapBuffer` template is the same on both sides. The globals around it are different.
+- `config.h`, `kbm.h`, `audio.h`: same names, different contents.
+- `crypto/`: two copies for now, see [TODO/004](../TODO/004-crypto-folder-duplicated.md).

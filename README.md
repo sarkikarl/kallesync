@@ -22,7 +22,7 @@ KalleSync/
 │   └── crypto/   Copy of crypto/ so linux/ builds on its own (temporary)
 ├── windows/      Windows viewer (Visual Studio project)
 ├── crypto/       Header-only crypto + handshake, used by both sides
-├── shared/       Future home of code shared by both sides (empty for now)
+├── shared/       Code both sides build: wire protocol and UDP helpers
 └── TODO/         Known issues and planned work, one file per issue
 ```
 

@@ -11,6 +11,5 @@ There are now two copies, and they have started to drift: `linux/crypto/handshak
 
 ## Proposed fix
 - Move `crypto/` into `shared/crypto/`.
-- Update the includes: Linux `-I../shared`; Windows `#include "crypto/crypto.hpp"` with `..\shared` in AdditionalIncludeDirectories.
+- Update the includes. Both sides already have `shared/` on the include path (done in [003](done/003-deduplicate-shared-code.md)), so Linux's `#include "crypto/..."` keeps working. Windows changes `"../crypto/..."` to `"crypto/..."`, and the `.vcxproj` points at `..\shared\crypto\`.
 - Delete `linux/crypto/` and the root `crypto/`.
-- Do this together with [003](003-deduplicate-shared-code.md).

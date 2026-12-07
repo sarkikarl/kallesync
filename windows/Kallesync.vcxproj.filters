@@ -42,10 +42,10 @@
     <ClInclude Include="threadStructures.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="udpClient.h">
+    <ClInclude Include="..\shared\udpClient.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="udpServer.h">
+    <ClInclude Include="..\shared\udpServer.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="udpViewPort.h">
@@ -63,7 +63,7 @@
     <ClInclude Include="config.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="protocol.h">
+    <ClInclude Include="..\shared\protocol.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="temp.h">
@@ -98,10 +98,10 @@
     <ClCompile Include="threadStructures.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="udpClient.cpp">
+    <ClCompile Include="..\shared\udpClient.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="udpServer.cpp">
+    <ClCompile Include="..\shared\udpServer.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="udpViewPort.cpp">

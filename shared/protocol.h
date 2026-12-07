@@ -1,11 +1,18 @@
 #pragma once
+// Wire protocol shared by linux/ and windows/. Both sides build this one file, so a
+// struct change reaches both at once; the static_asserts below catch size changes.
 #include <cstdint>
+#include <cstdio>
 #include <string>
 
-// IP helpers (Linux side)
+// IP helpers
 inline uint32_t ipToInt(const std::string& ip) {
-    uint32_t a, b, c, d;
+    uint32_t a = 0, b = 0, c = 0, d = 0;
+#ifdef _WIN32
+    sscanf_s(ip.c_str(), "%u.%u.%u.%u", &a, &b, &c, &d);
+#else
     sscanf(ip.c_str(), "%u.%u.%u.%u", &a, &b, &c, &d);
+#endif
     return (a << 24) | (b << 16) | (c << 8) | d;
 }
 inline std::string IntToIp(uint32_t ip) {
@@ -114,6 +121,16 @@ struct LoginResponse {
 };
 
 #pragma pack(pop)
+
+// Sizes on the wire. If one of these fails, the struct changed: update both sides
+// together and change the number here on purpose.
+static_assert(sizeof(KbmData)       == 155, "KbmData wire size changed");
+static_assert(sizeof(WinState)      == 12,  "WinState wire size changed");
+static_assert(sizeof(LinuxState)    == 16,  "LinuxState wire size changed");
+static_assert(sizeof(ToLinux)       == 167, "ToLinux wire size changed");
+static_assert(sizeof(FromLinux)     == 16,  "FromLinux wire size changed");
+static_assert(sizeof(LoginRequest)  == 192, "LoginRequest wire size changed");
+static_assert(sizeof(LoginResponse) == 2,   "LoginResponse wire size changed");
 
 enum LoginError : uint8_t {
     LE_NONE         = 0,

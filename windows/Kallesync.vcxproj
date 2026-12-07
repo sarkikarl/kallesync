@@ -79,6 +79,7 @@
       <PreprocessorDefinitions>WIN32;_DEBUG;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp20</LanguageStandard>
+      <AdditionalIncludeDirectories>$(ProjectDir)..\shared;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
@@ -94,6 +95,7 @@
       <PreprocessorDefinitions>WIN32;NDEBUG;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp20</LanguageStandard>
+      <AdditionalIncludeDirectories>$(ProjectDir)..\shared;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
@@ -108,7 +110,7 @@
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp17</LanguageStandard>
       <LanguageStandard_C>stdc17</LanguageStandard_C>
-      <AdditionalIncludeDirectories>C:\libjpeg-turbo64\include</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir)..\shared;C:\libjpeg-turbo64\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <RuntimeLibrary>MultiThreadedDebugDLL</RuntimeLibrary>
     </ClCompile>
     <Link>
@@ -127,7 +129,7 @@
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp17</LanguageStandard>
       <LanguageStandard_C>stdc17</LanguageStandard_C>
-      <AdditionalIncludeDirectories>C:\libjpeg-turbo64\include</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir)..\shared;C:\libjpeg-turbo64\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <RuntimeLibrary>MultiThreadedDebugDLL</RuntimeLibrary>
     </ClCompile>
     <Link>
@@ -146,15 +148,15 @@
     <ClInclude Include="Kallesync.h" />
     <ClInclude Include="kbm.h" />
     <ClInclude Include="packet_pipeline.h" />
-    <ClInclude Include="protocol.h" />
+    <ClInclude Include="..\shared\protocol.h" />
     <ClInclude Include="Resource.h" />
     <ClInclude Include="swapPoint.h" />
     <ClInclude Include="targetver.h" />
     <ClInclude Include="Telementry.h" />
     <ClInclude Include="temp.h" />
     <ClInclude Include="threadStructures.h" />
-    <ClInclude Include="udpClient.h" />
-    <ClInclude Include="udpServer.h" />
+    <ClInclude Include="..\shared\udpClient.h" />
+    <ClInclude Include="..\shared\udpServer.h" />
     <ClInclude Include="udpViewPort.h" />
     <ClInclude Include="VeiwportTracking.h" />
     <ClInclude Include="viewport.h" />
@@ -168,8 +170,8 @@
     <ClCompile Include="Telementry.cpp" />
     <ClCompile Include="temp.cpp" />
     <ClCompile Include="threadStructures.cpp" />
-    <ClCompile Include="udpClient.cpp" />
-    <ClCompile Include="udpServer.cpp" />
+    <ClCompile Include="..\shared\udpClient.cpp" />
+    <ClCompile Include="..\shared\udpServer.cpp" />
     <ClCompile Include="udpViewPort.cpp" />
     <ClCompile Include="VeiwportTracking.cpp" />
   </ItemGroup>

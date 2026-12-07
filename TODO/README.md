@@ -5,7 +5,6 @@ Filename format: `NNN-short-name.md`. When an issue is done, delete the file or 
 
 | # | Issue | Area | Priority |
 |---|---|---|---|
-| 003 | [Move duplicated code into shared/](003-deduplicate-shared-code.md) | both | medium |
 | 004 | [crypto/ exists twice (root + linux/crypto)](004-crypto-folder-duplicated.md) | both | medium |
 | 005 | [Replace compile.sh / .vcxproj with CMake](005-cmake-build.md) | build | medium |
 | 006 | [Clean shutdown on SIGTERM (systemctl stop)](006-sigterm-shutdown.md) | linux | medium |

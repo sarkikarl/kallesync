@@ -8,7 +8,8 @@ LIBS="-lasound -lpthread -lturbojpeg -lpam"
 
 # kmscap capture talks to the kmscap server over its socket and needs only kmscap's MIT
 # protocol headers. Never add kmscap/src (the GPL server) to the include path.
-CFLAGS="-Ikmscap/protocol"
+# ../shared holds the code both sides build: protocol.h and the UDP client/server.
+CFLAGS="-Ikmscap/protocol -I../shared"
 
 # Source files to compile (excluding headers)    chmod +x compile.sh
 SOURCE_FILES=(
@@ -19,11 +20,11 @@ SOURCE_FILES=(
     "SetSettings.cpp"       # System info gathering (unchanged)
     "frameComp.cpp"
     "udp.cpp"
-    "udpServer.cpp"
+    "../shared/udpServer.cpp"
     "Controls.cpp"
     "kbm.cpp"
     "memoryServer.cpp"
-    "udpClient.cpp"
+    "../shared/udpClient.cpp"
     "audio.cpp"
     "session.cpp"
     "launcher.cpp"
@@ -43,7 +44,10 @@ echo "Compiling with pure binary networking support..."
 echo "Compiling source files..."
 for src in "${SOURCE_FILES[@]}"; do
     if [ -f "$src" ]; then
+        # Objects go next to the source, except shared/ ones, which land here in linux/
+        # so the build never writes into shared/.
         obj="${src%.cpp}.o"
+        obj="${obj#../shared/}"
         echo "  $src -> $obj"
         g++ -c "$src" $CFLAGS -std=c++17 -O2 -o "$obj"
         if [ $? -ne 0 ]; then
@@ -52,7 +56,8 @@ for src in "${SOURCE_FILES[@]}"; do
         fi
         OBJECT_FILES+=("$obj")
     else
-        echo "Warning: Source file $src not found, skipping..."
+        echo "Error: source file $src not found"
+        exit 1
     fi
 done
 
