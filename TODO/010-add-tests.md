@@ -9,3 +9,6 @@ KalleSync's own tests cover crypto, the handshake and frame reassembly (`shared/
 - **settings files:** the Linux and Windows parsers (bad values, unknown keys, CRLF, comments).
 
 Use GoogleTest through CMake: `enable_testing()` is already on, and kmscap uses GoogleTest too. Tests can link `kallesync_shared` (protocol, UDP, crypto) and, on Windows, `kallesync_viewer_core`.
+
+wait for 016-handshake-follow-ups.md
+
