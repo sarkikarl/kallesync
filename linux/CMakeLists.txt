@@ -47,7 +47,7 @@ target_link_libraries(kallesync-audio PRIVATE kallesync_options PkgConfig::KALLE
 # ---- setup_auth: writes the auth key -------------------------------------------------------
 # install.sh installs it as /usr/local/sbin/kallesync-setup-auth.
 add_executable(setup_auth "${kallesync_SOURCE_DIR}/shared/crypto/setup_auth.cpp")
-target_link_libraries(setup_auth PRIVATE kallesync_options)
+target_link_libraries(setup_auth PRIVATE kallesync_shared kallesync_options)
 
 # ---- kmscap ----------------------------------------------------------------------------------
 option(KALLESYNC_BUILD_KMSCAP "Build kmscap, the screen capture server (GPL-3.0, linux/kmscap)" ON)

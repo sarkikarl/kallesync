@@ -8,7 +8,8 @@
 //  ──────────────                     ────────────────
 //  listen on 55071
 //                    ← "KALLE\0\0\0" (8 bytes, hello)
-//  send HandshakeChallenge →
+//  send HandshakeChallenge →          derive the auth key: Argon2id(password,
+//                                     salt and cost from the challenge)
 //                    ← HandshakeResponse (HMAC + encrypted creds)
 //  verify HMAC
 //  decrypt creds, PAM auth, start GDM session, wait for the desktop session
@@ -28,7 +29,8 @@
 
 // Linux → Windows (step 2)
 struct HandshakeChallenge {
-    uint8_t challenge[crypto::CHALLENGE_SIZE];  // 32 bytes random
+    uint8_t           challenge[crypto::CHALLENGE_SIZE];  // 32 bytes random
+    crypto::KdfParams kdf;   // salt and Argon2id cost from auth.key; Windows derives the key with them
 };
 
 // Windows → Linux (step 3) — HMAC + encrypted Linux login credentials
@@ -50,7 +52,11 @@ struct HandshakeConfig {
     uint16_t         kbmSend;           // Windows sends KBM on this port
     uint16_t         linHeight;          // linux height
     uint16_t         linWidth;           //linux display width
-    crypto::SessionKeys keys;           // captureKey[32] + telemKey[32]
+    crypto::SessionKeys keys;           // captureKey[32] + telemKey[32] + AudioKey[32]
 };
 
 #pragma pack(pop)
+
+static_assert(sizeof(HandshakeChallenge) == 56,  "HandshakeChallenge wire size changed");
+static_assert(sizeof(HandshakeResponse)  == 260, "HandshakeResponse wire size changed");
+static_assert(sizeof(HandshakeConfig)    == 105, "HandshakeConfig wire size changed");

@@ -4,7 +4,7 @@
 # Builds kallesync, the userside audio bridge, and kmscap (the screen capture server).
 
 # Libraries needed
-LIBS="-lasound -lpthread -lturbojpeg -lpam"
+LIBS="-lasound -lpthread -lturbojpeg -lpam -lsodium"
 
 # kmscap capture talks to the kmscap server over its socket and needs only kmscap's MIT
 # protocol headers. Never add kmscap/src (the GPL server) to the include path.
@@ -106,7 +106,7 @@ fi
 # ============================================================================
 echo ""
 echo "=== Building setup_auth ==="
-g++ -std=c++17 -O2 -o setup_auth ../shared/crypto/setup_auth.cpp
+g++ -std=c++17 -O2 -o setup_auth ../shared/crypto/setup_auth.cpp -lsodium
 if [ $? -eq 0 ]; then
     echo "setup_auth: ./setup_auth"
 else

@@ -4,11 +4,12 @@
 //   sudo kallesync-setup-auth          writes /etc/kallesync/auth.key
 //   kallesync-setup-auth FILE          writes FILE instead (point authKey= in the config at it)
 //
-// It derives SHA256(password) and writes the 32 raw bytes, readable by the owner only
-// (mode 0600). The password itself is never stored. The Windows user enters the same
-// password at runtime. Linux only.
+// It picks a random salt, derives the key with Argon2id and writes salt, cost and key
+// (crypto::AuthKeyFile, 64 bytes), readable by the owner only (mode 0600). The password
+// itself is never stored. The Windows user enters the same password at runtime. Linux only.
 //
-// Build (compile.sh does this): g++ -std=c++17 -O2 -o setup_auth ../shared/crypto/setup_auth.cpp (from linux/)
+// Build (compile.sh does this, from linux/):
+//   g++ -std=c++17 -O2 -o setup_auth ../shared/crypto/setup_auth.cpp -lsodium
 
 #include "crypto.hpp"
 #include <cerrno>
@@ -42,7 +43,7 @@ static void read_password(char* buf, size_t max) {
 
 // Writes the key to a temp file with mode 0600, then renames it over path, so a failed
 // write never leaves a broken or half-written key behind.
-static bool write_key(const char* path, const uint8_t* key) {
+static bool write_key(const char* path, const crypto::AuthKeyFile& key) {
     std::string tmp = std::string(path) + ".tmp";
     int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (fd < 0) {
@@ -50,7 +51,7 @@ static bool write_key(const char* path, const uint8_t* key) {
         return false;
     }
     bool ok = fchmod(fd, 0600) == 0
-           && write(fd, key, crypto::KEY_SIZE) == (ssize_t)crypto::KEY_SIZE
+           && write(fd, &key, sizeof(key)) == (ssize_t)sizeof(key)
            && fsync(fd) == 0;
     if (!ok) fprintf(stderr, "Failed writing %s: %s\n", tmp.c_str(), strerror(errno));
     if (close(fd) != 0) ok = false;
@@ -68,6 +69,11 @@ int main(int argc, char** argv) {
         return argc > 2 ? 2 : 0;
     }
     const char* path = argc == 2 ? argv[1] : DEFAULT_KEY_PATH;
+
+    if (!crypto::init()) {
+        fprintf(stderr, "libsodium failed to start.\n");
+        return 1;
+    }
 
     // Check the default location is writable before asking for the password.
     if (argc < 2) {
@@ -103,12 +109,18 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    uint8_t auth_key[crypto::KEY_SIZE];
-    crypto::derive_auth_key(password, auth_key);
+    crypto::AuthKeyFile key;
+    bool derived = crypto::make_auth_key_file(password, key);
     explicit_bzero(password, sizeof(password));
+    if (!derived) {
+        explicit_bzero(&key, sizeof(key));
+        fprintf(stderr, "Argon2id failed: not enough memory (it needs %u MiB).\n",
+                crypto::KDF_MEMLIMIT >> 20);
+        return 1;
+    }
 
-    bool ok = write_key(path, auth_key);
-    explicit_bzero(auth_key, sizeof(auth_key));
+    bool ok = write_key(path, key);
+    explicit_bzero(&key, sizeof(key));
     if (!ok) return 1;
 
     printf("Auth key written to %s (mode 0600).\n", path);

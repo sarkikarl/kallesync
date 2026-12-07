@@ -9,6 +9,10 @@
       "name": "libjpeg-turbo",
       "features": [ "turbojpeg" ],
       "platform": "windows"
+    },
+    {
+      "name": "libsodium",
+      "platform": "windows"
     }
   ],
   "builtin-baseline": "d1222eae6e63538dbaa93880422612dcaf945182"

@@ -169,6 +169,15 @@ else
 fi
 
 # --- Auth key (root only) ---
+# Keys from before the switch to Argon2id are 32 bytes: SHA256(password), unsalted.
+# kallesync refuses them, so they are removed and a new key is made below. The
+# password can stay the same.
+for OLD_FORMAT in "$KEY_FILE" "$OLD_KEY"; do
+    if [ -f "$OLD_FORMAT" ] && [ "$(stat -c %s "$OLD_FORMAT")" -eq 32 ]; then
+        rm -f "$OLD_FORMAT"
+        echo "[install] Removed $OLD_FORMAT: old unsalted SHA-256 key, which kallesync no longer accepts"
+    fi
+done
 if [ -f "$KEY_FILE" ]; then
     chown root:root "$KEY_FILE"
     chmod 0600 "$KEY_FILE"

@@ -113,7 +113,7 @@ static void joinWorker(Worker& w) {
 
 // Reads the key from g_config->authKeyPath (default /etc/kallesync/auth.key). Like sshd
 // with its host keys, it refuses a key file other users can read or write.
-static bool loadAuthKey(uint8_t auth_key[crypto::KEY_SIZE]) {
+static bool loadAuthKey(crypto::AuthKeyFile& key) {
     const char* path = g_config->authKeyPath.c_str();
     int fd = open(path, O_RDONLY | O_CLOEXEC);
     if (fd < 0) {
@@ -133,10 +133,25 @@ static bool loadAuthKey(uint8_t auth_key[crypto::KEY_SIZE]) {
         close(fd);
         return false;
     }
-    ssize_t n = read(fd, auth_key, crypto::KEY_SIZE);
+    // One byte more than a key, so a longer file shows up as the wrong size.
+    uint8_t buf[sizeof(crypto::AuthKeyFile) + 1];
+    ssize_t n = read(fd, buf, sizeof(buf));
     close(fd);
-    if (n != (ssize_t)crypto::KEY_SIZE) {
-        printf("ERROR: auth key %s is corrupt (expected %zu bytes).\n", path, crypto::KEY_SIZE);
+    bool ok = n == (ssize_t)sizeof(key);
+    if (ok) {
+        memcpy(&key, buf, sizeof(key));
+        ok = crypto::auth_key_file_ok(key);
+    }
+    explicit_bzero(buf, sizeof(buf));
+    if (n == (ssize_t)crypto::KEY_SIZE) {
+        printf("ERROR: auth key %s is in the old format (unsalted SHA-256), which this version "
+               "refuses. Make a new one: sudo kallesync-setup-auth (the password can stay the "
+               "same), and update the Windows viewer too.\n", path);
+        return false;
+    }
+    if (!ok) {
+        printf("ERROR: auth key %s is corrupt or from another KalleSync version. "
+               "Make a new one: sudo kallesync-setup-auth\n", path);
         return false;
     }
     return true;
@@ -145,7 +160,7 @@ static bool loadAuthKey(uint8_t auth_key[crypto::KEY_SIZE]) {
 static SessionInfo g_sessionInfo;
 
 
-// Step 4 goes out encrypted with auth_key. Random counter so the nonce never repeats.
+// Step 4 goes out encrypted with the auth key. Random counter so the nonce never repeats.
 static void sendConfig(const HandshakeConfig& cfg, const uint8_t* key, udpClient& client) {
     uint8_t out[sizeof(HandshakeConfig) + crypto::OVERHEAD];
     uint64_t counter;
@@ -155,18 +170,20 @@ static void sendConfig(const HandshakeConfig& cfg, const uint8_t* key, udpClient
     udpSend(reinterpret_cast<const char*>(out), n, client);
 }
 
-static bool handshakeInner(udpServer& server, udpClient& client, uint8_t* auth_key);
+static bool handshakeInner(udpServer& server, udpClient& client, const crypto::AuthKeyFile& auth);
 
-// Loads auth_key, runs the handshake, and wipes the key on every exit path.
+// Loads the auth key, runs the handshake, and wipes the key on every exit path.
 static bool handshake(udpServer& server, udpClient& client) {
-    uint8_t auth_key[crypto::KEY_SIZE];
-    if (!loadAuthKey(auth_key)) return false;
-    bool ok = handshakeInner(server, client, auth_key);
-    explicit_bzero(auth_key, sizeof(auth_key));
+    crypto::AuthKeyFile auth;
+    if (!loadAuthKey(auth)) return false;
+    bool ok = handshakeInner(server, client, auth);
+    explicit_bzero(&auth, sizeof(auth));
     return ok;
 }
 
-static bool handshakeInner(udpServer& server, udpClient& client, uint8_t* auth_key) {
+static bool handshakeInner(udpServer& server, udpClient& client, const crypto::AuthKeyFile& auth) {
+    const uint8_t* auth_key = auth.key;
+
     printf("Waiting for Windows hello on port %u...\n", g_config->handshakePortRec);
 
     // Step 1: Wait for "KALLE\0\0\0" hello from Windows
@@ -181,9 +198,10 @@ static bool handshakeInner(udpServer& server, udpClient& client, uint8_t* auth_k
         return false;
     }
 
-    // Step 2: Send challenge
+    // Step 2: Send challenge, with the salt and Argon2id cost Windows derives the key with
     HandshakeChallenge chall;
     crypto::gen_challenge(chall.challenge);
+    chall.kdf = auth.kdf;
     udpSend(reinterpret_cast<const char*>(&chall), sizeof(chall), client);
 
     // Step 3: Receive HMAC response + encrypted credentials + Windows' listen ports
@@ -200,7 +218,8 @@ static bool handshakeInner(udpServer& server, udpClient& client, uint8_t* auth_k
 
     // Step 4: Verify HMAC
     if (!crypto::verify_response(auth_key, chall.challenge, resp.response)) {
-        printf("Handshake: authentication FAILED — wrong password or spoofed connection\n");
+        printf("Handshake: authentication FAILED — wrong password, a Windows viewer older than "
+               "this backend, or a spoofed connection\n");
         HandshakeConfig reject = {};
         reject.auth_ok = 0;
         reject.login_ok = 0;
@@ -395,13 +414,18 @@ int main(int argc, char** argv) {
         }
     }
 
+    if (!crypto::init()) {
+        printf("ERROR: libsodium failed to start.\n");
+        return 1;
+    }
+
     udpServer tServer = InitConfig(configPath);
 
-    // Fail now if the auth key is missing or unsafe, not when Windows first connects.
+    // Fail now if the auth key is missing, unsafe or old, not when Windows first connects.
     {
-        uint8_t key[crypto::KEY_SIZE];
+        crypto::AuthKeyFile key;
         bool ok = loadAuthKey(key);
-        explicit_bzero(key, sizeof(key));
+        explicit_bzero(&key, sizeof(key));
         if (!ok) return 1;
     }
     InitThreadStructures();

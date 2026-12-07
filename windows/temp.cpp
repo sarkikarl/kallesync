@@ -8,7 +8,7 @@
 HandshakeConfig tempHandshake(const char* ip,
     uint16_t sendPort,
     uint16_t recvPort,
-    uint8_t  auth_key[crypto::KEY_SIZE],
+    const char* authPassword,
     const char* username,
     const char* password,
     uint16_t kbmRecv,
@@ -29,13 +29,35 @@ HandshakeConfig tempHandshake(const char* ip,
     // Step 2: Receive challenge from Linux
     while (!udpServerGet(server)) {}
     if (server.bytesReceived < (int)sizeof(HandshakeChallenge)) {
-        printf("Handshake: challenge packet too short\n");
+        printf("Handshake: challenge packet too short — is the Linux backend older than this viewer? "
+               "Update both sides.\n");
         udpServerCleanUp(server);
         udpClientCleanup(client);
         return result;
     }
     HandshakeChallenge chall;
     memcpy(&chall, server.buf, sizeof(chall));
+
+    // Derive the auth key: Argon2id with the salt and cost from the challenge. A cost outside
+    // the limits is refused: too low lets a fake server guess the password offline from our
+    // reply, too high could exhaust memory.
+    if (!crypto::kdf_params_ok(chall.kdf)) {
+        printf("Handshake: server asked for an Argon2id cost this viewer refuses "
+               "(%u passes, %u MiB) — not connecting\n",
+               chall.kdf.opslimit, chall.kdf.memlimit >> 20);
+        udpServerCleanUp(server);
+        udpClientCleanup(client);
+        return result;
+    }
+    uint8_t auth_key[crypto::KEY_SIZE];
+    if (!crypto::derive_auth_key(authPassword, chall.kdf, auth_key)) {
+        printf("Handshake: Argon2id failed — not enough memory (it needs %u MiB)\n",
+               chall.kdf.memlimit >> 20);
+        SecureZeroMemory(auth_key, sizeof(auth_key));
+        udpServerCleanUp(server);
+        udpClientCleanup(client);
+        return result;
+    }
 
     // Step 3: Build response — HMAC + encrypted login + our listen ports
     HandshakeResponse resp = {};
@@ -75,6 +97,7 @@ HandshakeConfig tempHandshake(const char* ip,
 
     if (!udpServerGet(server)) {
         printf("Handshake: timed out waiting for server response\n");
+        SecureZeroMemory(auth_key, sizeof(auth_key));
         udpServerCleanUp(server);
         udpClientCleanup(client);
         return result;
@@ -86,6 +109,7 @@ HandshakeConfig tempHandshake(const char* ip,
         reinterpret_cast<const uint8_t*>(server.buf),
         (size_t)server.bytesReceived,
         dec);
+    SecureZeroMemory(auth_key, sizeof(auth_key));   // last use
 
     udpServerCleanUp(server);
     udpClientCleanup(client);

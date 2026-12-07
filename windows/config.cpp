@@ -61,14 +61,6 @@ static void promptString(const char* prompt, char* buf, size_t buf_size, bool hi
         SetConsoleMode(hIn, mode);
 }
 
-// Derive auth key from password
-static void promptAuthKey(uint8_t auth_key[crypto::KEY_SIZE]) {
-    char password[256] = {};
-    promptString("KalleSync — enter password: ", password, sizeof(password), true);
-    crypto::derive_auth_key(password, auth_key);
-    SecureZeroMemory(password, sizeof(password));
-}
-
 static std::string trim(const std::string& s) {
     size_t b = s.find_first_not_of(" \t\r\n");
     if (b == std::string::npos) return "";
@@ -207,6 +199,11 @@ static bool loadSettings(const std::wstring& path) {
 }
 
 void InitConfig() {
+    if (!crypto::init()) {
+        printf("libsodium failed to start — cannot connect.\n");
+        return;
+    }
+
     // Defaults; the settings file overrides them.
     strcpy_s(s_config.linuxIP, "192.168.1.69");
     s_config.handshakeRec = 55071;
@@ -236,8 +233,9 @@ void InitConfig() {
     }
 
     // --- Prompt for everything upfront ---
-    uint8_t auth_key[crypto::KEY_SIZE];
-    promptAuthKey(auth_key);
+    // The auth key is derived from this during the handshake: it needs the salt Linux sends.
+    char authPassword[256] = {};
+    promptString("KalleSync — enter password: ", authPassword, sizeof(authPassword), true);
 
     printf("\n--- Linux session login ---\n");
     char username[64] = {};
@@ -253,17 +251,17 @@ void InitConfig() {
         s_config.linuxIP,
         s_config.handshakeSend,
         s_config.handshakeRec,
-        auth_key,
+        authPassword,
         username,
         password,
         s_config.kbmRecvPort,
         s_config.audioPort,
         s_config.displayPort);
 
-    // Zero credentials and key from memory
+    // Zero credentials from memory
     SecureZeroMemory(password, sizeof(password));
     SecureZeroMemory(username, sizeof(username));
-    SecureZeroMemory(auth_key, sizeof(auth_key));
+    SecureZeroMemory(authPassword, sizeof(authPassword));
 
     if (!cfg.auth_ok) {
         printf("Authentication failed — cannot connect.\n");
