@@ -11,6 +11,7 @@
 class ScreenCapture;
 
 
+// Asks the program to stop, as SIGTERM does: sets g_running (main.h) to false.
 void shutdownApplication();
 
 #endif // MAIN_INTERFACE_H

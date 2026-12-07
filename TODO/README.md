@@ -5,7 +5,6 @@ Filename format: `NNN-short-name.md`. When an issue is done, delete the file or 
 
 | # | Issue | Area | Priority |
 |---|---|---|---|
-| 006 | [Clean shutdown on SIGTERM (systemctl stop)](006-sigterm-shutdown.md) | linux | medium |
 | 007 | [auth.key is unsalted SHA-256 of the password](007-auth-key-weak-kdf.md) | security | medium |
 | 010 | [Add tests](010-add-tests.md) | both | low |
 | 011 | [Mixed CRLF/LF line endings](011-line-endings.md) | repo | low |

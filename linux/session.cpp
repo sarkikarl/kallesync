@@ -1,4 +1,5 @@
 #include "session.h"
+#include "main.h"
 
 #include <security/pam_appl.h>
 #include <pwd.h>
@@ -239,6 +240,10 @@ bool waitForSession(const char* username, SessionInfo& info, int timeout_sec) {
     for (int i = 0; i < timeout_sec * 2; i++) {
         if (findUserSessionEnv(info.uid, info)) {
             return true;
+        }
+        if (!g_running) {
+            printf("Session: stop requested, no longer waiting\n");
+            return false;
         }
         usleep(500000); // 500ms poll interval
     }

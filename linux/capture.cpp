@@ -10,6 +10,7 @@
 #include "threadStructures.h"
 #include "config.h"
 #include "protocol.h"
+#include "main.h"
 #include "kmscapture/kmscapture.h"
 
 // Screen capture through the kmscap server (linux/kmscapture). kmscap reads the monitor
@@ -59,8 +60,8 @@ void capture() {
 
     auto frame_start = std::chrono::high_resolution_clock::now();
 
-    // Capture loop — runs until Windows sends KCMD_STOP
-    while (g_winState.front()->captureCmd != KCMD_STOP) {
+    // Capture loop — runs until Windows sends KCMD_STOP or the program stops
+    while (g_running.load() && g_winState.front()->captureCmd != KCMD_STOP) {
         const CaptureConfig* cfg = g_captureData.front();
 
         // Newest picture; waits for the next one if none is queued (every_vblank: one per

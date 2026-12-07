@@ -13,8 +13,9 @@ constexpr uint32_t CHANNELS       = 2;
 constexpr uint32_t FRAMES_PER_PKT = 240;
 constexpr uint32_t PCM_CHUNK      = FRAMES_PER_PKT * CHANNELS * sizeof(int16_t); // 960 bytes
 
-static const char* AUDIO_SOCK = "/var/lib/kallesync/audio.sock";
+static const char* AUDIO_SOCK = "/var/lib/kallesync/audio.sock";   // = AUDIO_SOCK in ../audio.h
 
+// kallesync sends SIGTERM when it stops (stopAudioBridge), and also if it dies (PR_SET_PDEATHSIG).
 static volatile bool g_running = true;
 static void sigHandler(int) { g_running = false; }
 

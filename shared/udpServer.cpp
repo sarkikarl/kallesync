@@ -113,8 +113,10 @@ bool udpServerGet(udpServer& input) {
             return false;  // No data available, not an error
         }
 #else
-        if (errno == EAGAIN || errno == EWOULDBLOCK) {
-            return false;  // No data available, not an error
+        // No data within the receive timeout, or a signal came in (Linux: SIGINT/SIGTERM,
+        // which ask the program to stop): not an error
+        if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) {
+            return false;
         }
 #endif
         cout << "error receiving from client " << WSAGetLastError() << endl;

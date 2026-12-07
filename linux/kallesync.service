@@ -14,7 +14,7 @@ Group=kallesync
 Restart=on-failure
 RestartSec=5
 
-# Cleanup stale socket on stop
+# kallesync removes its audio socket itself when it stops (SIGTERM). This covers a crash or SIGKILL.
 ExecStopPost=/bin/rm -f /var/lib/kallesync/audio.sock
 
 [Install]

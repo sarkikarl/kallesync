@@ -4,6 +4,7 @@
 #include "protocol.h"
 #include "udpClient.h"
 #include "memoryServer.h"
+#include "main.h"
 
 #include <cstdio>
 #include <cstring>
@@ -14,7 +15,10 @@ constexpr uint32_t CHANNELS       = 2;
 constexpr uint32_t FRAMES_PER_PKT = 240;
 constexpr uint32_t PCM_CHUNK      = FRAMES_PER_PKT * CHANNELS * sizeof(int16_t); // 960 bytes
 
-static const char* AUDIO_SOCK = "/var/lib/kallesync/audio.sock";
+// Until the program stops or Windows sends KCMD_STOP
+static bool keepRunning() {
+    return g_running.load() && g_winState.front()->captureCmd != KCMD_STOP;
+}
 
 static inline void publishAudioState(ThreadState s, AppErr e) {
     g_linuxState.back()->audioState = s;
@@ -46,14 +50,14 @@ void audioCapture() {
     uint8_t  encBuf[PCM_CHUNK + crypto::OVERHEAD];
     uint64_t sendCounter = 0;
 
-    while (g_winState.front()->captureCmd != KCMD_STOP) {
+    while (keepRunning()) {
         int client_fd = wait_for_client(server_fd);
         if (client_fd < 0) continue; // timeout — loop and re-check stop
 
         printf("Audio: bridge connected — encrypting and sending to port %u\n",
                g_config->toWin.audioPort);
 
-        while (g_winState.front()->captureCmd != KCMD_STOP) {
+        while (keepRunning()) {
             // Read exactly one PCM chunk from userside
             ssize_t total = 0;
             while (total < (ssize_t)PCM_CHUNK) {

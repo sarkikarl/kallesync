@@ -41,16 +41,70 @@ static FromLinux outgoing;
 // SHUTDOWN
 //=============================================================================
 
-void shutdownApplication() {
-    g_winState.back()->captureCmd = KCMD_STOP;
-    g_winState.swap();
-    *g_winState.back() = *g_winState.front();
+std::atomic<bool> g_running{true};
+static std::atomic<int> s_stopSignal{0};   // the signal that stopped us, 0 if none
+
+// A signal handler may only touch lock-free atomics and call async-signal-safe functions:
+// no printf, no exit(). It sets the flag and main() does the rest.
+static_assert(std::atomic<bool>::is_always_lock_free && std::atomic<int>::is_always_lock_free,
+              "the signal handler needs lock-free atomics");
+
+static void signalHandler(int signum) {
+    s_stopSignal.store(signum);
+    g_running.store(false);
 }
 
-void signalHandler(int signum) {
-    printf("Signal (%d) received, shutting down.\n", signum);
-    shutdownApplication();
-    exit(signum);
+void shutdownApplication() {
+    g_running.store(false);
+}
+
+// SIGINT (Ctrl+C) and SIGTERM (systemctl stop) both shut down cleanly.
+// - No SA_RESTART: a blocking call in the thread that takes the signal fails with EINTR at
+//   once instead of carrying on. Every wait also has a timeout, so the flag is seen within
+//   100 ms whichever thread took the signal.
+// - SA_RESETHAND: a second Ctrl+C (or SIGTERM) gets the default action and ends the program
+//   at once, should the clean shutdown hang.
+static void installSignalHandlers() {
+    struct sigaction sa = {};
+    sa.sa_handler = signalHandler;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = SA_RESETHAND;
+    sigaction(SIGINT,  &sa, nullptr);
+    sigaction(SIGTERM, &sa, nullptr);
+}
+
+static void printStopReason() {
+    switch (s_stopSignal.load()) {
+        case SIGINT:  printf("SIGINT received, shutting down.\n");  break;
+        case SIGTERM: printf("SIGTERM received, shutting down.\n"); break;
+        default:      printf("Shutting down.\n");                   break;
+    }
+}
+
+// A capture or audio thread. done is set when its function returns: the main loop then knows
+// it may start a new one (Windows can stop and restart capture), and shutdown knows what to join.
+struct Worker {
+    std::thread thread;
+    std::atomic<bool> done{true};
+};
+static Worker s_captureWorker;
+static Worker s_audioWorker;
+
+// Starts fn on w unless w's thread is still running. Reaps a finished thread first.
+static void startWorker(Worker& w, void (*fn)()) {
+    if (!w.done.load()) return;
+    if (w.thread.joinable()) w.thread.join();
+    w.done.store(false);
+    w.thread = std::thread([&w, fn] {
+        fn();
+        w.done.store(true);
+    });
+}
+
+// The threads leave their loops once g_running is false: capture within one 100 ms frame
+// wait, audio within its 1 s accept() timeout, or as soon as the audio bridge closes its socket.
+static void joinWorker(Worker& w) {
+    if (w.thread.joinable()) w.thread.join();
 }
 
 //=============================================================================
@@ -116,7 +170,11 @@ static bool handshakeInner(udpServer& server, udpClient& client, uint8_t* auth_k
     printf("Waiting for Windows hello on port %u...\n", g_config->handshakePortRec);
 
     // Step 1: Wait for "KALLE\0\0\0" hello from Windows
-    while (!udpServerGet(server)) { usleep(1000); }
+    // (the socket has a 100 ms receive timeout, so a stop request is seen while waiting)
+    while (!udpServerGet(server)) {
+        if (!g_running) return false;
+        usleep(1000);
+    }
     if (server.bytesReceived < KALLE_HELLO_LEN ||
         memcmp(server.buf, KALLE_HELLO, KALLE_HELLO_LEN) != 0) {
         printf("Handshake: unexpected hello packet — aborting\n");
@@ -129,7 +187,10 @@ static bool handshakeInner(udpServer& server, udpClient& client, uint8_t* auth_k
     udpSend(reinterpret_cast<const char*>(&chall), sizeof(chall), client);
 
     // Step 3: Receive HMAC response + encrypted credentials + Windows' listen ports
-    while (!udpServerGet(server)) { usleep(1000); }
+    while (!udpServerGet(server)) {
+        if (!g_running) return false;
+        usleep(1000);
+    }
     if (server.bytesReceived < (int)sizeof(HandshakeResponse)) {
         printf("Handshake: response too short\n");
         return false;
@@ -202,9 +263,17 @@ static bool handshakeInner(udpServer& server, udpClient& client, uint8_t* auth_k
     explicit_bzero(req.password, sizeof(req.password));
 
     // Step 7: Find or create user session
+    // A stop request ends waitForSession early. Windows then gets a "session failed" reply
+    // instead of waiting out its 90 s timeout.
     if (waitForSession(req.username, g_sessionInfo, 3)) {
         printf("Handshake: existing session detected\n");
     } else {
+        if (!g_running) {   // stopping: don't restart GDM
+            cfg.login_ok = 0;
+            cfg.login_error = LE_SESSION_FAIL;
+            sendConfig(cfg, auth_key, client);
+            return false;
+        }
         printf("Handshake: no session — starting GDM autologin...\n");
         if (!gdmStartSession(req.username)) {
             cfg.login_ok = 0;
@@ -215,7 +284,7 @@ static bool handshakeInner(udpServer& server, udpClient& client, uint8_t* auth_k
         if (!waitForSession(req.username, g_sessionInfo, 60)) {
             gdmCleanupAutologin();
             cfg.login_ok = 0;
-            cfg.login_error = LE_TIMEOUT;
+            cfg.login_error = g_running ? LE_TIMEOUT : LE_SESSION_FAIL;
             sendConfig(cfg, auth_key, client);
             return false;
         }
@@ -260,15 +329,13 @@ static void handleTelementry() {
     if (g_linuxState.front()->captureState == TS_IDLE &&
         g_config->toWin.displayPort != 0 &&
         g_winState.front()->captureCmd != KCMD_STOP) {
-        std::thread capture_t(capture);
-        capture_t.detach();
+        startWorker(s_captureWorker, capture);
     }
 
     if (g_linuxState.front()->audioState == TS_IDLE &&
         g_config->toWin.audioPort != 0 &&
         g_winState.front()->captureCmd != KCMD_STOP) {
-        std::thread audio_t(audioCapture);
-        audio_t.detach();
+        startWorker(s_audioWorker, audioCapture);
     }
 }
 
@@ -312,7 +379,7 @@ int main(int argc, char** argv) {
     // Under systemd, stdout is a pipe to the journal, and stdio would hold printf output
     // back in 4 KB blocks. Send each line as soon as it is complete.
     setvbuf(stdout, nullptr, _IOLBF, 0);
-    signal(SIGINT, signalHandler);
+    installSignalHandlers();
 
     const char* configPath = nullptr;   // nullptr: the default path
     for (int i = 1; i < argc; i++) {
@@ -349,21 +416,32 @@ int main(int argc, char** argv) {
     udpServer handshakeServer = udpServerStart("any", g_config->handshakePortRec, 1024);
     udpClient handshakeClient = udpClientStart(IntToIp(g_config->winIp).c_str(),
                                                g_config->handshakePortSend);
-    if (!handshake(handshakeServer, handshakeClient)) {
-        printf("Handshake failed — exiting.\n");
-        return 1;
-    }
+    struct timeval hsTimeout = { 0, 100000 };   // wake up to check g_running
+    setsockopt(handshakeServer.in, SOL_SOCKET, SO_RCVTIMEO, &hsTimeout, sizeof(hsTimeout));
+
+    bool handshakeOk = handshake(handshakeServer, handshakeClient);
 
     // Done with handshake ports
     udpServerCleanUp(handshakeServer);
     udpClientCleanup(handshakeClient);
 
+    if (!handshakeOk) {
+        if (!g_running) {   // stopped while waiting for Windows: nothing else is running yet
+            printStopReason();
+            udpServerCleanUp(tServer);
+            printf("Stopped.\n");
+            return 0;
+        }
+        printf("Handshake failed — exiting.\n");
+        return 1;
+    }
+
     printf("Session ready, XDG_RUNTIME_DIR=%s\n", g_sessionInfo.xdg_runtime.c_str());
 
     // Launch audio bridge as the logged-in user
-    launchAudioBridge(g_sessionInfo.uid, g_sessionInfo.gid,
-                      g_sessionInfo.xdg_runtime.c_str(),
-                      g_sessionInfo.pulse_server.c_str());
+    pid_t bridgePid = launchAudioBridge(g_sessionInfo.uid, g_sessionInfo.gid,
+                                        g_sessionInfo.xdg_runtime.c_str(),
+                                        g_sessionInfo.pulse_server.c_str());
 
     // --- Telemetry loop ---
     udpClient tClient = udpClientStart(IntToIp(g_config->winIp).c_str(),
@@ -384,7 +462,7 @@ int main(int argc, char** argv) {
     // Decrypted input buffer
     uint8_t dec_in[sizeof(ToLinux)];
 
-    while (true) {
+    while (g_running) {
         if (udpServerGet(tServer)) {
             // Decrypt incoming ToLinux from Windows (stream_id=1 = Windows→Linux)
             size_t dec_len = crypto::decrypt_packet(
@@ -431,5 +509,21 @@ int main(int argc, char** argv) {
         }
     }
 
+    // --- Shutdown ---
+    printStopReason();
+
+    // The bridge first: the audio thread may be blocked reading the bridge's socket, and the
+    // bridge exiting ends that read.
+    stopAudioBridge(bridgePid);
+    joinWorker(s_captureWorker);
+    joinWorker(s_audioWorker);
+
+    udpClientCleanup(tClient);
+    udpServerCleanUp(tServer);
+    // The audio thread removes the socket when it stops. This also covers a socket left by an
+    // audio thread that never started or failed.
+    unlink(AUDIO_SOCK);
+
+    printf("Stopped.\n");
     return 0;
 }

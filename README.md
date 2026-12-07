@@ -140,6 +140,7 @@ Linux files from older versions may still list `kbmRecvPort`, `audioPort`, `disp
    - **Telemetry/input loop:** Windows sends keyboard, mouse and its state about 70 times a second; Linux answers with its state.
    - **Capture thread:** frames from kmscap (`/run/kmscap/kmscap.sock`), compressed to JPEG (quality 95), encrypted and sent in 1400-byte chunks. A small unencrypted metadata packet with the frame's size and pixel format follows each frame. The thread starts when Windows' first telemetry packet asks for capture.
    - **Audio thread:** 48 kHz stereo 16-bit PCM from the bridge over `/var/lib/kallesync/audio.sock`, sent in 5 ms packets.
+5. **Stopping.** `systemctl stop kallesync` (SIGTERM) or Ctrl+C (SIGINT) shuts the backend down cleanly. It stops the audio bridge, waits for the capture and audio threads, closes its sockets and removes `/var/lib/kallesync/audio.sock`. A second Ctrl+C ends it at once. If the backend dies, the kernel stops the bridge too.
 
 ## Development
 - **Linux:** edit in `linux/`, then run `./start.sh` in the repository root. It rebuilds with CMake, installs the build and restarts `kallesync.service`, then follows its log. `KALLESYNC_PRESET=linux-debug ./start.sh` installs a debug build instead (`linux-asan` for ASan + UBSan). `linux/compile.sh` still builds without CMake. `linux/setup_vscode.sh` writes IntelliSense settings for VS Code.
