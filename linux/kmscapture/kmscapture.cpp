@@ -6,7 +6,7 @@
 // The protocol is described in linux/kmscap/PROTOCOL.md. This follows the reference client,
 // linux/kmscap/client/kmscap_client.cpp (MIT): its connect, receive and copy-out path, without
 // the statistics, test-pattern checks and file writing. It includes only the MIT protocol
-// headers from linux/kmscap/protocol (compile.sh adds -Ikmscap/protocol).
+// headers from linux/kmscap/protocol (linux/CMakeLists.txt adds only that folder).
 
 #include "kmscapture.h"
 

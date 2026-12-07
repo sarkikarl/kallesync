@@ -101,13 +101,6 @@ struct CaptureConfig {
     uint16_t delay;
 };
 
-// Used by SetSettings.h — not sent over wire
-struct AudioInfo {
-    int16_t  channels;
-    int16_t  bits_per_sample;
-    uint16_t sample_rate;
-};
-
 // Login credentials: sent by Windows after handshake (encrypted with telemKey)
 struct LoginRequest {
     char username[64];

@@ -1,9 +1,7 @@
 # Linux backend: kallesync, the userside audio bridge, setup_auth, and kmscap (the screen
 # capture server, a separate GPL-3.0 program with its own CMake project in kmscap/).
-# compile.sh builds the same programs without CMake.
 find_package(PkgConfig REQUIRED)
 find_package(Threads REQUIRED)
-find_package(ALSA REQUIRED)
 pkg_check_modules(KALLESYNC_TURBOJPEG REQUIRED IMPORTED_TARGET libturbojpeg)
 pkg_check_modules(KALLESYNC_PULSE REQUIRED IMPORTED_TARGET libpulse-simple libpulse)
 # Older libpam0g-dev ships no pam.pc, so find PAM directly.
@@ -16,7 +14,6 @@ add_executable(kallesync
     config.cpp
     threadStructures.cpp
     capture.cpp
-    SetSettings.cpp
     frameComp.cpp
     udp.cpp
     Controls.cpp
@@ -36,7 +33,6 @@ target_link_libraries(kallesync PRIVATE
     kallesync_shared
     kallesync_options
     PkgConfig::KALLESYNC_TURBOJPEG
-    ALSA::ALSA
     Threads::Threads
     "${PAM_LIBRARY}")
 

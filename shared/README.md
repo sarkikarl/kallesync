@@ -10,9 +10,7 @@ Code that `linux/` and `windows/` both build. Both sides compile these files fro
 | `crypto/` | The crypto (thin wrappers over libsodium: ChaCha20-Poly1305 packets, Argon2id auth key) and the handshake (version 2: one-time X25519 keys, a BLAKE2b handshake key, the wire structs), included as `"crypto/crypto.hpp"` and `"crypto/handshake.hpp"`. `setup_auth.cpp` is a Linux-only tool that writes `auth.key`. |
 | `tests/` | GoogleTest tests for `crypto/` and `frame.h`, run by `ctest`. |
 
-How each side finds them:
-- **CMake:** [CMakeLists.txt](CMakeLists.txt) here builds the `kallesync_shared` library, which both sides link. Linking it also puts this folder on the include path and links libsodium (vcpkg on Windows, `libsodium-dev` on Linux).
-- **compile.sh (Linux):** passes `-I../shared`, compiles `../shared/*.cpp`, links `-lsodium` and builds `setup_auth` from `../shared/crypto/`.
+[CMakeLists.txt](CMakeLists.txt) here builds the `kallesync_shared` library, which both sides link. Linking it also puts this folder on the include path and links libsodium (vcpkg on Windows, `libsodium-dev` on Linux).
 
 Call `crypto::init()` once at startup, before any other crypto function: it lets libsodium pick the fastest code for the CPU.
 

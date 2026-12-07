@@ -20,7 +20,7 @@ pid_t launchAudioBridge(uid_t uid, gid_t gid,
                         const char* xdg_runtime,
                         const char* pulse_server) {
     // Run from a build, the bridge is next to this binary: kallesync-audio in the same
-    // bin/ folder (CMake), or userside/audio (compile.sh).
+    // bin/ folder.
     // Installed (/usr/local/bin/kallesync): the copy in libexec.
     char self[PATH_MAX] = {};
     if (readlink("/proc/self/exe", self, sizeof(self) - 1) < 0) {
@@ -30,14 +30,9 @@ pid_t launchAudioBridge(uid_t uid, gid_t gid,
     char* slash = strrchr(self, '/');
     if (slash) *(slash + 1) = '\0';
 
-    static const char* const BUILT_BRIDGES[] = { "kallesync-audio", "userside/audio" };
     char bridge_path[PATH_MAX] = {};
-    for (const char* name : BUILT_BRIDGES) {
-        snprintf(bridge_path, sizeof(bridge_path), "%s%s", self, name);
-        if (access(bridge_path, X_OK) == 0) break;
-        bridge_path[0] = '\0';
-    }
-    if (!bridge_path[0])
+    snprintf(bridge_path, sizeof(bridge_path), "%skallesync-audio", self);
+    if (access(bridge_path, X_OK) != 0)
         snprintf(bridge_path, sizeof(bridge_path), "%s", INSTALLED_BRIDGE);
 
     pid_t parent = getpid();

@@ -5,7 +5,6 @@
 #include "frameComp.h"
 #include "udp.h"
 #include "kbm.h"
-#include "SetSettings.h"
 #include "memoryServer.h"
 #include "Controls.h"
 #include "udpClient.h"

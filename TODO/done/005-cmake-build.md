@@ -28,4 +28,4 @@
 - kmscap's own `license_boundary` test now reads `compile_commands.json` from the top build folder, so it also works when kmscap is built from here. Its `nm | grep -q` symbol check could miss a match under `pipefail`; fixed.
 - The library `#pragma comment(lib, ...)` lines are gone (the `turbojpeg.lib` one would break under CMake). The libraries are linked in CMake.
 - Built on Linux (all presets, `ctest` passes) and on Windows in Visual Studio (Open Folder, `windows-release`).
-- `compile.sh` stays until the CMake build is proven on both sides: see [014](../014-remove-compile-sh.md).
+- `compile.sh` stays until the CMake build is proven on both sides: see [014](014-remove-compile-sh.md).

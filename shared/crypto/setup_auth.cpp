@@ -7,9 +7,7 @@
 // It picks a random salt, derives the key with Argon2id and writes salt, cost and key
 // (crypto::AuthKeyFile, 64 bytes), readable by the owner only (mode 0600). The password
 // itself is never stored. The Windows user enters the same password at runtime. Linux only.
-//
-// Build (compile.sh does this, from linux/):
-//   g++ -std=c++17 -O2 -o setup_auth ../shared/crypto/setup_auth.cpp -lsodium
+// Built by the setup_auth target in linux/CMakeLists.txt.
 
 #include "crypto.hpp"
 #include <cerrno>

@@ -5,7 +5,7 @@ server_keys.dat
 settings.kalle
 .env
 
-# ---- Compiled binaries (Linux) ----
+# ---- Compiled binaries (Linux). The old linux/compile.sh wrote these into the source tree. ----
 linux/kallesync
 linux/userside/audio
 linux/userside/audioShare

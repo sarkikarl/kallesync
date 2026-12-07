@@ -17,7 +17,6 @@ struct ConfigToWin{
 };
 
 struct AppConfig {
-    uint32_t linIp;
     uint32_t winIp;
     uint16_t handshakePortRec;
     uint16_t handshakePortSend;

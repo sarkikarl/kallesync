@@ -9,36 +9,34 @@ fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SERVICE_FILE="$SCRIPT_DIR/kallesync.service"
 KMSCAP_SERVICE_FILE="$SCRIPT_DIR/kmscap.service"
-BINARY="$SCRIPT_DIR/kallesync"
-USERSIDE_AUDIO="$SCRIPT_DIR/userside/audio"
-SETUP_AUTH="$SCRIPT_DIR/setup_auth"
-KMSCAP_SERVER="$SCRIPT_DIR/kmscap/build/kmscap"
-KMSCAP_CLIENT="$SCRIPT_DIR/kmscap/build/client/kmscap-client"
 KMSCAP_BIN="/usr/local/bin/kmscap"
 GROUP_NAME="kallesync"
 SHARED_DIR="/var/lib/kallesync"
 
-# The programs come from ./compile.sh (in this folder) by default. A CMake build puts
-# them all in <build folder>/bin; pass that folder:
-#   sudo ./install.sh --build-dir ../build/linux-release
-if [ "${1:-}" = "--build-dir" ]; then
-    if [ ! -d "${2:-}/bin" ]; then
-        echo "No bin/ folder in '${2:-}'. Pass a CMake build folder, e.g. --build-dir ../build/linux-release"
-        exit 1
-    fi
-    BUILT="$(cd "$2/bin" && pwd)"
-    BINARY="$BUILT/kallesync"
-    USERSIDE_AUDIO="$BUILT/kallesync-audio"
-    SETUP_AUTH="$BUILT/setup_auth"
-    KMSCAP_SERVER="$BUILT/kmscap"
-    KMSCAP_CLIENT="$BUILT/kmscap-client"
-    BUILD_HINT="build with CMake"
+# The programs come from a CMake build, which puts them all in <build folder>/bin. The
+# default is the linux-release preset's folder, build/linux-release in the repository
+# root (./start.sh there builds it and runs this script). Another build:
+#   sudo ./install.sh --build-dir ../build/linux-debug
+BUILD_DIR="$(dirname "$SCRIPT_DIR")/build/linux-release"
+if [ "${1:-}" = "--build-dir" ] && [ $# -eq 2 ]; then
+    BUILD_DIR="$2"
 elif [ $# -gt 0 ]; then
-    echo "Usage: sudo ./install.sh [--build-dir CMAKE_BUILD_FOLDER]"
+    echo "Usage: sudo ./install.sh [--build-dir CMAKE_BUILD_FOLDER]   (default: build/linux-release)"
     exit 1
-else
-    BUILD_HINT="run ./compile.sh"
 fi
+if [ ! -d "$BUILD_DIR/bin" ]; then
+    echo "No bin/ folder in $BUILD_DIR. Build first, in the repository root:"
+    echo "  cmake --preset linux-release && cmake --build --preset linux-release"
+    echo "Or run ./start.sh there: it builds, installs and starts the backend."
+    exit 1
+fi
+BUILT="$(cd "$BUILD_DIR/bin" && pwd)"
+BINARY="$BUILT/kallesync"
+USERSIDE_AUDIO="$BUILT/kallesync-audio"
+SETUP_AUTH="$BUILT/setup_auth"
+KMSCAP_SERVER="$BUILT/kmscap"
+KMSCAP_CLIENT="$BUILT/kmscap-client"
+BUILD_HINT="build with CMake"
 
 # ============================================================================
 # 1. Create the kallesync group (if it doesn't exist)
@@ -70,16 +68,23 @@ chmod 0770 "$SHARED_DIR"
 echo "[install] Created $SHARED_DIR (root:$GROUP_NAME 0770)"
 
 # ============================================================================
-# 4. Ensure snd-aloop loads on boot
+# 4. Older versions loaded the snd-aloop module at boot. The audio bridge records the
+#    default output's monitor, which needs no loopback card: on a machine with no
+#    sound output, PipeWire plays into its "Dummy Output" and the monitor still carries
+#    the sound. Remove the file those versions wrote (exactly one line, "snd-aloop"),
+#    but not a file with anything else in it.
 # ============================================================================
 MODULES_CONF="/etc/modules-load.d/snd-aloop.conf"
-if [ ! -f "$MODULES_CONF" ]; then
-    echo "snd-aloop" > "$MODULES_CONF"
-    echo "[install] Persisted snd-aloop module"
+if [ -f "$MODULES_CONF" ] && [ "$(cat "$MODULES_CONF")" = "snd-aloop" ]; then
+    rm -f "$MODULES_CONF"
+    echo "[install] Removed $MODULES_CONF: KalleSync no longer needs the snd-aloop module"
+    if [ -d /sys/module/snd_aloop ]; then
+        echo "[install] snd-aloop stays loaded until the next reboot, and its Loopback output may stay the default"
+    fi
 fi
 
 # ============================================================================
-# 5. Install the binaries (built by ./compile.sh or CMake) to the standard places, so
+# 5. Install the binaries from the build to the standard places, so
 #    the service doesn't depend on this clone:
 #      /usr/local/bin/kallesync              the backend
 #      /usr/local/libexec/kallesync/audio    audio bridge, run as the desktop
@@ -106,7 +111,7 @@ install_bin "$USERSIDE_AUDIO" "$AUDIO_INSTALLED"      0750 "$GROUP_NAME"
 install_bin "$SETUP_AUTH"     "$SETUP_AUTH_INSTALLED" 0755 root
 
 # ============================================================================
-# 6. Install kmscap, the screen capture server (built by ./compile.sh or CMake).
+# 6. Install kmscap, the screen capture server, from the build.
 #    It runs as root through kmscap.service, so it needs no setcap.
 # ============================================================================
 if [ -x "$KMSCAP_SERVER" ]; then

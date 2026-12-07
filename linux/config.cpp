@@ -1,5 +1,6 @@
 // config.cpp
 #include "config.h"
+#include "protocol.h"
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -8,7 +9,6 @@
 
 static AppConfig s_config;
 const AppConfig* g_config = nullptr;
-#include "SetSettings.h"
 
 
 void setWinPorts(uint16_t kbmRecv, uint16_t audio, uint16_t display) {
@@ -101,7 +101,6 @@ static bool loadSettings(const char* path)
 
 udpServer InitConfig(const char* configPath) {
     // Built-in defaults. The settings file overrides them.
-    s_config.linIp = getLocalIP();
     s_config.winIp = ipToInt("192.168.1.101");
     s_config.handshakePortRec = 55070;
     s_config.handshakePortSend = 55071;

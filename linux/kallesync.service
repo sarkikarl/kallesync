@@ -8,7 +8,6 @@ StartLimitIntervalSec=60
 [Service]
 Type=simple
 # install.sh installs the binary here. Settings and the auth key are in /etc/kallesync.
-ExecStartPre=/sbin/modprobe snd-aloop
 ExecStart=/usr/local/bin/kallesync
 Group=kallesync
 Restart=on-failure

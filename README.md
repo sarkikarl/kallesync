@@ -37,8 +37,8 @@ git clone https://github.com/sarkikarl/kallesync.git
 cd kallesync
 
 # Dependencies (the second line is for building kmscap)
-sudo apt install g++ pkg-config libasound2-dev libturbojpeg0-dev libpam0g-dev libpulse-dev libsodium-dev \
-                 cmake libdrm-dev libgbm-dev libegl-dev libgles-dev libcap-dev
+sudo apt install build-essential cmake pkg-config libturbojpeg0-dev libpam0g-dev libpulse-dev libsodium-dev \
+                 libdrm-dev libgbm-dev libegl-dev libgles-dev libcap-dev
 
 # Build, install and start the backend, then show its log
 ./start.sh
@@ -46,17 +46,18 @@ sudo apt install g++ pkg-config libasound2-dev libturbojpeg0-dev libpam0g-dev li
 
 `start.sh` builds with CMake into `build/linux-release` as you, then asks for sudo and runs `linux/install.sh`. The first time, that asks for the Windows machine's IP and the password the viewer will log in with, writes them to `/etc/kallesync/`, installs the programs under `/usr/local` and sets up the systemd services. Then it starts (or restarts) `kallesync.service` and follows its log. Ctrl+C closes the log; the backend keeps running. Run `./start.sh` again after changing code.
 
-Without CMake, `linux/compile.sh` builds the same programs:
+To build and install without following the log:
 ```bash
-cd linux
-./compile.sh            # must be run from inside linux/
-sudo ./install.sh
+cmake --preset linux-release && cmake --build --preset linux-release
+sudo linux/install.sh   # installs build/linux-release; --build-dir FOLDER picks another build
 sudo systemctl start kallesync
 ```
 
 Running `install.sh` again is safe: it keeps the existing settings and key, installs freshly built programs, and restarts the service if it is running. To change the password later, run `sudo kallesync-setup-auth`, then `sudo systemctl restart kallesync`.
 
 **Upgrading from a version with a SHA-256 `auth.key`:** the auth key is now derived with Argon2id and the handshake carries its salt, so update the Windows viewer too: old and new versions can't log in to each other. `install.sh` (and so `./start.sh`) removes the old key and asks for the password again. It can stay the same.
+
+**Upgrading from a version that loaded `snd-aloop`:** KalleSync records the default output's monitor and doesn't need the module. `install.sh` removes `/etc/modules-load.d/snd-aloop.conf` and the service no longer loads it, so its Loopback output is gone after the next reboot. A machine with no other sound output then plays into PipeWire's "Dummy Output", which KalleSync streams the same way.
 
 Check that kmscap can see your monitors: `sudo kmscap --check`.
 - **NVIDIA:** kernel modesetting must be on. `cat /sys/module/nvidia_drm/parameters/modeset` must print `Y`; if not, add `nvidia-drm.modeset=1` to the kernel command line.
@@ -158,7 +159,8 @@ Linux files from older versions may still list `kbmRecvPort`, `audioPort`, `disp
 5. **Stopping.** `systemctl stop kallesync` (SIGTERM) or Ctrl+C (SIGINT) shuts the backend down cleanly. It stops the audio bridge, waits for the capture and audio threads, closes its sockets and removes `/var/lib/kallesync/audio.sock`. A second Ctrl+C ends it at once. If the backend dies, the kernel stops the bridge too.
 
 ## Development
-- **Linux:** edit in `linux/`, then run `./start.sh` in the repository root. It rebuilds with CMake, installs the build and restarts `kallesync.service`, then follows its log. `KALLESYNC_PRESET=linux-debug ./start.sh` installs a debug build instead (`linux-asan` for ASan + UBSan). `linux/compile.sh` still builds without CMake. `linux/setup_vscode.sh` writes IntelliSense settings for VS Code.
+- **Linux:** edit in `linux/`, then run `./start.sh` in the repository root. It rebuilds with CMake, installs the build and restarts `kallesync.service`, then follows its log. `KALLESYNC_PRESET=linux-debug ./start.sh` installs a debug build instead (`linux-asan` for ASan + UBSan).
+- **VS Code IntelliSense:** CMake writes `build/<preset>/compile_commands.json`. Point the C/C++ extension at it with `"C_Cpp.default.compileCommands": "${workspaceFolder}/build/linux-release/compile_commands.json"` in `.vscode/settings.json`.
 - **CMake (both sides):** presets `linux-debug`, `linux-release`, `linux-asan` (ASan + UBSan), `windows-debug` and `windows-release`. Each builds into `build/<preset>/`.
   - `ctest --preset linux-release` runs the tests in `shared/tests/` (crypto known-answer vectors, tampering, the auth key, both sides of the handshake without the network, and video frame reassembly) and `linux/tests/` (the login lockout and the screen-size wait), kmscap's tests, and the license boundary check, which makes sure no KalleSync program includes or links kmscap's GPL server code. The unit tests need GoogleTest: `sudo apt install libgtest-dev`.
   - Warnings are on: `-Wall -Wextra` / `/W4`.
