@@ -18,11 +18,9 @@ KalleSync/
 ├── linux/        Linux backend (the machine being controlled)
 │   ├── kmscap/   Screen capture server (GPL-3.0, separate program; see License)
 │   ├── kmscapture/ KalleSync's client for kmscap
-│   ├── userside/ Audio bridge that runs as the desktop user
-│   └── crypto/   Copy of crypto/ so linux/ builds on its own (temporary)
+│   └── userside/ Audio bridge that runs as the desktop user
 ├── windows/      Windows viewer (Visual Studio project)
-├── crypto/       Header-only crypto + handshake, used by both sides
-├── shared/       Code both sides build: wire protocol and UDP helpers
+├── shared/       Code both sides build: wire protocol, UDP helpers, crypto/
 └── TODO/         Known issues and planned work, one file per issue
 ```
 

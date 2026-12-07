@@ -1,6 +1,6 @@
 #pragma once
 #include <cstdint>
-#include "../crypto/crypto.hpp"
+#include "crypto/crypto.hpp"
 
 struct AppConfig {
     char     linuxIP[16];

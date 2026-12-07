@@ -1,6 +1,6 @@
 #pragma once
 #include <cstdint>
-#include "../crypto/handshake.hpp"
+#include "crypto/handshake.hpp"
 
 // Performs the full authenticated handshake + login with Linux.
 // auth_key: SHA256(password) derived by caller — zeroed here after use.

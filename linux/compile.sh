@@ -106,7 +106,7 @@ fi
 # ============================================================================
 echo ""
 echo "=== Building setup_auth ==="
-g++ -std=c++17 -O2 -o setup_auth crypto/setup_auth.cpp
+g++ -std=c++17 -O2 -o setup_auth ../shared/crypto/setup_auth.cpp
 if [ $? -eq 0 ]; then
     echo "setup_auth: ./setup_auth"
 else

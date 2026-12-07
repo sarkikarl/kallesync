@@ -139,8 +139,8 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
-    <ClInclude Include="..\crypto\crypto.hpp" />
-    <ClInclude Include="..\crypto\handshake.hpp" />
+    <ClInclude Include="..\shared\crypto\crypto.hpp" />
+    <ClInclude Include="..\shared\crypto\handshake.hpp" />
     <ClInclude Include="audio.h" />
     <ClInclude Include="config.h" />
     <ClInclude Include="crypto\handshake.hpp" />

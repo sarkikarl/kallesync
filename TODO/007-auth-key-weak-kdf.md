@@ -3,7 +3,7 @@
 **Area:** security · **Priority:** medium
 
 ## Problem
-`crypto::derive_auth_key()` stores `SHA256(password)` in `auth.key` (see `crypto/crypto.hpp`). That is fast to brute-force, and the lack of a salt means identical passwords give identical keys. Anyone who can read `auth.key`, or who records a handshake (challenge + HMAC response), can guess passwords offline.
+`crypto::derive_auth_key()` stores `SHA256(password)` in `auth.key` (see `shared/crypto/crypto.hpp`). That is fast to brute-force, and the lack of a salt means identical passwords give identical keys. Anyone who can read `auth.key`, or who records a handshake (challenge + HMAC response), can guess passwords offline.
 
 Other handshake notes:
 - The `KALLE` hello is not authenticated. Any host on the LAN can start a handshake, and Linux sends replies to the configured `winIp`, not to the sender.

@@ -8,7 +8,7 @@
 // (mode 0600). The password itself is never stored. The Windows user enters the same
 // password at runtime. Linux only.
 //
-// Build (compile.sh does this): g++ -std=c++17 -O2 -o setup_auth crypto/setup_auth.cpp
+// Build (compile.sh does this): g++ -std=c++17 -O2 -o setup_auth ../shared/crypto/setup_auth.cpp (from linux/)
 
 #include "crypto.hpp"
 #include <cerrno>

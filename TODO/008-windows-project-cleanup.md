@@ -2,7 +2,7 @@
 
 **Area:** windows · **Priority:** low
 
-- `Kallesync.vcxproj` and `.vcxproj.filters` list `crypto\handshake.hpp` (relative to `windows/`), but that file does not exist. The real one is `..\crypto\handshake.hpp`, which is already listed. Remove the stale entry.
+- `Kallesync.vcxproj` and `.vcxproj.filters` list `crypto\handshake.hpp` (relative to `windows/`), but that file does not exist. The real one is `..\shared\crypto\handshake.hpp`, which is already listed. Remove the stale entry.
 - Unused files, not included by any source file:
   - `windows/key_manager.hpp`. It includes `chacha20_poly1305.hpp`, which no longer exists anywhere (it was in the deleted `archive/`). Not in the project.
   - `windows/rolling_key.hpp`. Not in the project.

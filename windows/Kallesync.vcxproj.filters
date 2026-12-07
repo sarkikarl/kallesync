@@ -72,10 +72,10 @@
     <ClInclude Include="crypto\handshake.hpp">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="..\crypto\crypto.hpp">
+    <ClInclude Include="..\shared\crypto\crypto.hpp">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="..\crypto\handshake.hpp">
+    <ClInclude Include="..\shared\crypto\handshake.hpp">
       <Filter>Header Files</Filter>
     </ClInclude>
   </ItemGroup>
