@@ -12,11 +12,11 @@
 #include <cmath>
 #include <cstdio>
 #include "udpViewPort.h"
-#include "VeiwportTracking.h"
+#include "ViewportTracking.h"
 #include "kbm.h"
 #include <thread>
 #include "audio.h"
-#include "Telementry.h"
+#include "Telemetry.h"
 #include "config.h"
 #include "threadStructures.h"
 /// <summary>
@@ -25,9 +25,6 @@
 
 using namespace DirectX;
 
-#pragma comment(lib, "d3d11.lib")
-#pragma comment(lib, "dxgi.lib")
-#pragma comment(lib, "d3dcompiler.lib")
 
 // Size of the textures frames are copied into. 0 until the first frame arrives;
 // renderFrame recreates the textures when a frame of another size comes in.

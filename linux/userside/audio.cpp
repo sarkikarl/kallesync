@@ -19,6 +19,8 @@ static volatile bool g_running = true;
 static void sigHandler(int) { g_running = false; }
 
 int main() {
+    // stdout goes to kallesync's journal through a pipe: send each line right away.
+    setvbuf(stdout, nullptr, _IOLBF, 0);
     signal(SIGINT,  sigHandler);
     signal(SIGTERM, sigHandler);
 

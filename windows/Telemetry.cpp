@@ -1,4 +1,4 @@
-#include "Telementry.h"
+#include "Telemetry.h"
 #include "config.h"
 #include "threadStructures.h"
 #include "udpClient.h"

@@ -28,7 +28,6 @@
 #  include <ws2tcpip.h>
 #  include <windows.h>
 #  include <bcrypt.h>
-#  pragma comment(lib, "bcrypt.lib")
 #else
 #  include <sys/random.h>
 #endif

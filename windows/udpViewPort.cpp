@@ -16,7 +16,6 @@
 #include <random>
 #include <fstream>
 
-#pragma comment(lib, "turbojpeg.lib")
 static HANDLE g_iocp = NULL;
 static SOCKET g_sock = INVALID_SOCKET;
 
@@ -84,7 +83,6 @@ std::vector<uint8_t> decompress_frame(const std::vector<uint8_t>& jpeg_data,
     return raw_data;
 }
 
-#pragma comment(lib, "ws2_32.lib")
 #include "packet_pipeline.h"
 
 using namespace PacketPipeline;

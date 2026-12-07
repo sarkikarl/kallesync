@@ -26,4 +26,4 @@
 - `protocol.h` is one file: `sscanf_s` under `#ifdef _WIN32`, `sscanf` otherwise. `CursorInfo` is removed. The `AppErr` comment stays.
 - Every packed wire struct has a size `static_assert`: `KbmData` 155, `WinState` 12, `LinuxState` 16, `ToLinux` 167, `FromLinux` 16, `LoginRequest` 192, `LoginResponse` 2.
 - `compile.sh` now stops with an error when a source file is missing. Before, it printed a warning and the build failed later at link time.
-- `threadStructures` stays per platform. Only the `SwapBuffer` template is common; the globals around it differ. It can move once [005](../005-cmake-build.md) adds a shared library.
+- `threadStructures` stays per platform. Only the `SwapBuffer` template is common; the globals around it differ. It can move once [005](005-cmake-build.md) adds a shared library.

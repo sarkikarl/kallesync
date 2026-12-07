@@ -1,6 +1,6 @@
 #include "config.h"
 #include "threadStructures.h"
-#include "Audio.h"
+#include "audio.h"
 #include <iostream>
 #include <ws2tcpip.h>
 #include <windows.h>
@@ -11,7 +11,6 @@
 #include <stdexcept>
 #include <string>
 
-#pragma comment (lib, "ws2_32.lib")
 
 using namespace std;
 

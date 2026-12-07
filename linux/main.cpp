@@ -309,6 +309,9 @@ static void printUsage(const char* prog) {
 }
 
 int main(int argc, char** argv) {
+    // Under systemd, stdout is a pipe to the journal, and stdio would hold printf output
+    // back in 4 KB blocks. Send each line as soon as it is complete.
+    setvbuf(stdout, nullptr, _IOLBF, 0);
     signal(SIGINT, signalHandler);
 
     const char* configPath = nullptr;   // nullptr: the default path

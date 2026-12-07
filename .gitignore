@@ -55,3 +55,6 @@ out/
 *.swp
 *~
 .DS_Store
+
+# Per-user CMake presets
+CMakeUserPresets.json

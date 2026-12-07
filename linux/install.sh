@@ -12,10 +12,33 @@ KMSCAP_SERVICE_FILE="$SCRIPT_DIR/kmscap.service"
 BINARY="$SCRIPT_DIR/kallesync"
 USERSIDE_AUDIO="$SCRIPT_DIR/userside/audio"
 SETUP_AUTH="$SCRIPT_DIR/setup_auth"
-KMSCAP_BUILD="$SCRIPT_DIR/kmscap/build"
+KMSCAP_SERVER="$SCRIPT_DIR/kmscap/build/kmscap"
+KMSCAP_CLIENT="$SCRIPT_DIR/kmscap/build/client/kmscap-client"
 KMSCAP_BIN="/usr/local/bin/kmscap"
 GROUP_NAME="kallesync"
 SHARED_DIR="/var/lib/kallesync"
+
+# The programs come from ./compile.sh (in this folder) by default. A CMake build puts
+# them all in <build folder>/bin; pass that folder:
+#   sudo ./install.sh --build-dir ../build/linux-release
+if [ "${1:-}" = "--build-dir" ]; then
+    if [ ! -d "${2:-}/bin" ]; then
+        echo "No bin/ folder in '${2:-}'. Pass a CMake build folder, e.g. --build-dir ../build/linux-release"
+        exit 1
+    fi
+    BUILT="$(cd "$2/bin" && pwd)"
+    BINARY="$BUILT/kallesync"
+    USERSIDE_AUDIO="$BUILT/kallesync-audio"
+    SETUP_AUTH="$BUILT/setup_auth"
+    KMSCAP_SERVER="$BUILT/kmscap"
+    KMSCAP_CLIENT="$BUILT/kmscap-client"
+    BUILD_HINT="build with CMake"
+elif [ $# -gt 0 ]; then
+    echo "Usage: sudo ./install.sh [--build-dir CMAKE_BUILD_FOLDER]"
+    exit 1
+else
+    BUILD_HINT="run ./compile.sh"
+fi
 
 # ============================================================================
 # 1. Create the kallesync group (if it doesn't exist)
@@ -56,7 +79,7 @@ if [ ! -f "$MODULES_CONF" ]; then
 fi
 
 # ============================================================================
-# 5. Install the binaries (built by ./compile.sh) to the standard places, so
+# 5. Install the binaries (built by ./compile.sh or CMake) to the standard places, so
 #    the service doesn't depend on this clone:
 #      /usr/local/bin/kallesync              the backend
 #      /usr/local/libexec/kallesync/audio    audio bridge, run as the desktop
@@ -73,9 +96,9 @@ install_bin() {
         install -D -m "$3" -o root -g "$4" "$1" "$2"
         echo "[install] Installed $2"
     elif [ -f "$2" ]; then
-        echo "[install] Warning: $1 not built; keeping the existing $2. Run ./compile.sh to update it"
+        echo "[install] Warning: $1 not built; keeping the existing $2. To update it, $BUILD_HINT"
     else
-        echo "[install] Warning: $1 not found — run ./compile.sh first"
+        echo "[install] Warning: $1 not found — $BUILD_HINT first"
     fi
 }
 install_bin "$BINARY"         "$BIN_INSTALLED"        0755 root
@@ -83,19 +106,19 @@ install_bin "$USERSIDE_AUDIO" "$AUDIO_INSTALLED"      0750 "$GROUP_NAME"
 install_bin "$SETUP_AUTH"     "$SETUP_AUTH_INSTALLED" 0755 root
 
 # ============================================================================
-# 6. Install kmscap, the screen capture server (built by ./compile.sh).
+# 6. Install kmscap, the screen capture server (built by ./compile.sh or CMake).
 #    It runs as root through kmscap.service, so it needs no setcap.
 # ============================================================================
-if [ -x "$KMSCAP_BUILD/kmscap" ]; then
-    install -m 0755 "$KMSCAP_BUILD/kmscap" "$KMSCAP_BIN"
-    if [ -x "$KMSCAP_BUILD/client/kmscap-client" ]; then
-        install -m 0755 "$KMSCAP_BUILD/client/kmscap-client" /usr/local/bin/kmscap-client
+if [ -x "$KMSCAP_SERVER" ]; then
+    install -m 0755 "$KMSCAP_SERVER" "$KMSCAP_BIN"
+    if [ -x "$KMSCAP_CLIENT" ]; then
+        install -m 0755 "$KMSCAP_CLIENT" /usr/local/bin/kmscap-client
     fi
     echo "[install] Installed kmscap to $KMSCAP_BIN"
 elif [ -x "$KMSCAP_BIN" ]; then
     echo "[install] kmscap not built here; using the existing $KMSCAP_BIN"
 else
-    echo "[install] Warning: kmscap not found — run ./compile.sh first. Screen capture will not work."
+    echo "[install] Warning: kmscap not found — $BUILD_HINT first. Screen capture will not work."
 fi
 
 # ============================================================================
@@ -165,7 +188,7 @@ elif [ -x "$SETUP_AUTH_INSTALLED" ] && [ -t 0 ]; then
 elif [ -x "$SETUP_AUTH_INSTALLED" ]; then
     echo "[install] Warning: no auth key, and no terminal to ask for the password. Run: sudo kallesync-setup-auth"
 else
-    echo "[install] Warning: no auth key and setup_auth isn't built. Run ./compile.sh and this script again"
+    echo "[install] Warning: no auth key and setup_auth isn't built ($BUILD_HINT, then run this script again)"
 fi
 
 # ============================================================================
@@ -198,7 +221,7 @@ echo ""
 echo "  Backend service:  sudo systemctl start kallesync   (starts kmscap.service too)"
 echo "  Settings:         $CONF_FILE   (restart the service after editing)"
 echo "  Change password:  sudo kallesync-setup-auth"
-echo "  After rebuilding: sudo ./install.sh again to install the new binaries"
+echo "  After changing code: ./start.sh in the repository root rebuilds, installs and restarts"
 echo "  Check capture:    sudo kmscap-client --socket /run/kmscap/kmscap.sock --list"
 echo ""
 echo "  NOTE: Log out and back in for group membership to take effect,"

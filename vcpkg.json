@@ -1,0 +1,15 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
+  "name": "kallesync",
+  "version": "0.1.0",
+  "description": "Remote desktop for your own LAN. vcpkg is used for the Windows viewer; Linux uses system packages.",
+  "homepage": "https://github.com/sarkikarl/kallesync",
+  "dependencies": [
+    {
+      "name": "libjpeg-turbo",
+      "features": [ "turbojpeg" ],
+      "platform": "windows"
+    }
+  ],
+  "builtin-baseline": "d1222eae6e63538dbaa93880422612dcaf945182"
+}

@@ -15,11 +15,13 @@ Remote desktop for your own LAN: a Linux machine streams its screen and audio to
 ## Repository layout
 ```
 KalleSync/
+├── CMakeLists.txt  CMake build for both sides (with CMakePresets.json and vcpkg.json)
+├── start.sh      Linux: rebuild with CMake, install, run/restart the backend
 ├── linux/        Linux backend (the machine being controlled)
 │   ├── kmscap/   Screen capture server (GPL-3.0, separate program; see License)
 │   ├── kmscapture/ KalleSync's client for kmscap
 │   └── userside/ Audio bridge that runs as the desktop user
-├── windows/      Windows viewer (Visual Studio project)
+├── windows/      Windows viewer (Win32 + Direct3D 11)
 ├── shared/       Code both sides build: wire protocol, UDP helpers, crypto/
 └── TODO/         Known issues and planned work, one file per issue
 ```
@@ -31,22 +33,24 @@ Ubuntu/Debian with GDM, under Wayland or Xorg. No X11 libraries are needed. The 
 
 ```bash
 git clone https://github.com/sarkikarl/kallesync.git
-cd kallesync/linux
+cd kallesync
 
 # Dependencies (the second line is for building kmscap)
 sudo apt install g++ pkg-config libasound2-dev libturbojpeg0-dev libpam0g-dev libpulse-dev \
                  cmake libdrm-dev libgbm-dev libegl-dev libgles-dev libcap-dev
 
-# Build kallesync, the audio bridge, setup_auth and kmscap (must be run from inside linux/)
-./compile.sh
+# Build, install and start the backend, then show its log
+./start.sh
+```
 
-# Install. Asks for the Windows machine's IP and the password the viewer will log in
-# with, writes them to /etc/kallesync/, installs the programs under /usr/local and sets
-# up the systemd services (kmscap.service starts right away)
+`start.sh` builds with CMake into `build/linux-release` as you, then asks for sudo and runs `linux/install.sh`. The first time, that asks for the Windows machine's IP and the password the viewer will log in with, writes them to `/etc/kallesync/`, installs the programs under `/usr/local` and sets up the systemd services. Then it starts (or restarts) `kallesync.service` and follows its log. Ctrl+C closes the log; the backend keeps running. Run `./start.sh` again after changing code.
+
+Without CMake, `linux/compile.sh` builds the same programs:
+```bash
+cd linux
+./compile.sh            # must be run from inside linux/
 sudo ./install.sh
 sudo systemctl start kallesync
-# ...or run the backend from this folder in the foreground instead (starts kmscap if needed)
-./start.sh
 ```
 
 Running `install.sh` again is safe: it keeps the existing settings and key, installs freshly built programs, and restarts the service if it is running. To change the password later, run `sudo kallesync-setup-auth`, then `sudo systemctl restart kallesync`.
@@ -56,11 +60,29 @@ Check that kmscap can see your monitors: `sudo kmscap --check`.
 - **Several monitors:** kmscap streams one monitor (its default, shown by `--check`). The mouse pointer is mapped over the whole desktop, so it only lines up when one monitor is active.
 
 ### 2. Windows viewer
-1. Install [libjpeg-turbo](https://libjpeg-turbo.org/) (64-bit Visual C++ build) to its default folder, `C:\libjpeg-turbo64`.
-   - The project only sets the include folder (`C:\libjpeg-turbo64\include`). If the linker can't find `turbojpeg.lib`, add `C:\libjpeg-turbo64\lib` under Linker → General → Additional Library Directories.
-   - At run time `turbojpeg.dll` (in `C:\libjpeg-turbo64\bin`) must be on `PATH` or next to `Kallesync.exe`.
-2. Open `windows/Kallesync.slnx` in Visual Studio 2026 (the project uses platform toolset v145). Visual Studio 2022 can build it after retargeting to v143 (Project → Retarget Solution).
-3. Build **Release | x64**; the Win32 configurations aren't set up. Run it. On first run it asks for the Linux machine's IP and saves it (see [Configuration](#configuration)). Then enter the password you chose during `install.sh`, and your Linux username and password.
+Needs Visual Studio 2022 or newer with the **Desktop development with C++** workload, which includes CMake, Ninja and vcpkg. libjpeg-turbo comes from [vcpkg](https://vcpkg.io/) and is linked into the exe, so there is no DLL to copy.
+
+1. In Visual Studio, use File → Open → Folder on the repository root (not `windows/`). Pick **Windows Release (x64)** in the configuration list and choose Build → Build All. The first configure builds libjpeg-turbo and its dependencies through vcpkg, which takes a few minutes.
+2. Run `build\windows-release\bin\Kallesync.exe`. On first run it asks for the Linux machine's IP and saves it (see [Configuration](#configuration)). Then enter the password you chose during `install.sh`, and your Linux username and password.
+
+From the command line instead, in a **Developer PowerShell for VS**, from the repository root:
+```bat
+cmake --preset windows-release
+cmake --build --preset windows-release
+```
+- **vcpkg:** the presets find it through `VCPKG_ROOT`. Visual Studio and its developer prompts set it to the vcpkg that comes with Visual Studio. Anywhere else, point `VCPKG_ROOT` at a vcpkg install.
+- **VS Code:** start it from a Developer PowerShell for VS (`code .`), so CMake Tools gets the compiler and `VCPKG_ROOT` too.
+- **Repository on a network share (Samba):** vcpkg's package builds can fail there with `file failed to open for writing (No such file or directory)`. Windows caches the share's folder information for a few seconds, so a folder vcpkg has just created can look missing. Configuring again often gets through. To keep vcpkg's work on a local disk, add a `CMakeUserPresets.json` next to `CMakePresets.json` (it is not committed) and build with the `windows-release-local` preset:
+  ```json
+  {
+    "version": 3,
+    "configurePresets": [{
+      "name": "windows-release-local",
+      "inherits": "windows-release",
+      "cacheVariables": { "VCPKG_INSTALLED_DIR": "$env{LOCALAPPDATA}/KalleSync/vcpkg_installed" }
+    }]
+  }
+  ```
 
 ## Configuration
 Each side reads a settings file with one `key=value` per line (`#` starts a comment). Nothing needs to be changed in code.
@@ -77,7 +99,7 @@ Each side reads a settings file with one `key=value` per line (`#` starts a comm
 | `/usr/local/bin/kmscap` | Screen capture server, run by `kmscap.service` | `0755 root:root` |
 | `/etc/systemd/system/kallesync.service`, `kmscap.service` | The services | `0644 root:root` |
 
-`kallesync` refuses to start if `auth.key` can be read by anyone but its owner. To use another settings file, run `kallesync --config FILE` (`./start.sh --config FILE` passes it through). After editing, restart: `sudo systemctl restart kallesync`.
+`kallesync` refuses to start if `auth.key` can be read by anyone but its owner. To use another settings file, run `kallesync --config FILE`. After editing, restart: `sudo systemctl restart kallesync`.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -120,8 +142,11 @@ Linux files from older versions may still list `kbmRecvPort`, `audioPort`, `disp
    - **Audio thread:** 48 kHz stereo 16-bit PCM from the bridge over `/var/lib/kallesync/audio.sock`, sent in 5 ms packets.
 
 ## Development
-- Linux: edit in `linux/` and rebuild with `./compile.sh`. `./start.sh` runs that build directly. The service runs the installed copy, so run `sudo ./install.sh` to update it. `setup_vscode.sh` writes IntelliSense settings for VS Code.
-- Windows: Visual Studio solution `windows/Kallesync.slnx`.
+- **Linux:** edit in `linux/`, then run `./start.sh` in the repository root. It rebuilds with CMake, installs the build and restarts `kallesync.service`, then follows its log. `KALLESYNC_PRESET=linux-debug ./start.sh` installs a debug build instead (`linux-asan` for ASan + UBSan). `linux/compile.sh` still builds without CMake. `linux/setup_vscode.sh` writes IntelliSense settings for VS Code.
+- **CMake (both sides):** presets `linux-debug`, `linux-release`, `linux-asan` (ASan + UBSan), `windows-debug` and `windows-release`. Each builds into `build/<preset>/`.
+  - `ctest --preset linux-release` runs kmscap's tests and the license boundary check, which makes sure no KalleSync program includes or links kmscap's GPL server code.
+  - Warnings are on: `-Wall -Wextra` / `/W4`.
+- **Windows:** `Kallesync.cpp` is the Win32 + Direct3D 11 window. Everything else (handshake, settings, decoding, telemetry, input hooks, audio) is in the `kallesync_viewer_core` library, so another front end can link the same code.
 - Known issues and planned work are in [TODO/](TODO/).
 
 ## License

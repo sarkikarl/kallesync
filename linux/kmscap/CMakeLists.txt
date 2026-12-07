@@ -90,9 +90,11 @@ if(KMSCAP_BUILD_TESTS)
             COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/e2e.sh $<TARGET_FILE:kmscap> $<TARGET_FILE:kmscap-client>
                     gpu XR24 ${CMAKE_CURRENT_BINARY_DIR}/e2e-gpu)
         set_tests_properties(e2e_gpu_pattern PROPERTIES SKIP_RETURN_CODE 77)
+        # compile_commands.json is written to the top build folder, also when kmscap is
+        # built from KalleSync's top-level CMakeLists.txt.
         add_test(NAME license_boundary
             COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_license_boundary.sh
-                    ${CMAKE_CURRENT_BINARY_DIR}/compile_commands.json $<TARGET_FILE:kmscap-client>
+                    ${CMAKE_BINARY_DIR}/compile_commands.json $<TARGET_FILE:kmscap-client>
                     ${CMAKE_CURRENT_SOURCE_DIR})
     endif()
 endif()

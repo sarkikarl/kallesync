@@ -16,8 +16,6 @@
 #include <fstream>
 #include <string>
 
-#pragma comment(lib, "shell32.lib")   // SHGetKnownFolderPath
-#pragma comment(lib, "ole32.lib")     // CoTaskMemFree
 
 static AppConfig s_config;
 const AppConfig* g_config = nullptr;

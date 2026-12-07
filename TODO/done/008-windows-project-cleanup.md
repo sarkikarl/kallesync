@@ -16,3 +16,11 @@
 - The Win32 configurations have no libjpeg-turbo path and use a different C++ standard (C++20 vs C++17). Remove them, or set them up like x64.
 - Filename typos to fix in one rename commit: `VeiwportTracking` → `ViewportTracking`, `Telementry` → `Telemetry`. Update the includes and the vcxproj at the same time.
 - `windows/audio.cpp` includes `"Audio.h"` but the file is `audio.h`. This only works because Windows is case-insensitive.
+
+## Done
+Done together with the move to CMake ([005](005-cmake-build.md)):
+- The Visual Studio project is gone (`Kallesync.vcxproj`, `.filters`, `.user`, `Kallesync.slnx`), along with the stale `crypto\handshake.hpp` entry and the Win32 configurations. The CMake presets build x64 only.
+- Deleted `key_manager.hpp`, `rolling_key.hpp` and `swapPoint.h`. Also deleted the unused Visual Studio template files: `Kallesync.h`, `framework.h`, `targetver.h`, `Resource.h`, and `small.ico` (a copy of `Kallesync.ico`). `Kallesync.rc` now holds only the icon; no code used its menu, about box or strings.
+- libjpeg-turbo comes from vcpkg and is linked statically, so there is no `C:\libjpeg-turbo64` and no `turbojpeg.dll` to copy.
+- Renamed `VeiwportTracking` → `ViewportTracking` and `Telementry` → `Telemetry`, includes updated.
+- `audio.cpp` includes `"audio.h"`.

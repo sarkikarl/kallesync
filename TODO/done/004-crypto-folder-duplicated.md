@@ -18,4 +18,4 @@ There are now two copies, and they have started to drift: `linux/crypto/handshak
 - `crypto/` is now `shared/crypto/`. It was made from `linux/crypto/`, whose `handshake.hpp` had the extra comment. The root `crypto/` and `linux/crypto/` are deleted.
 - Linux: the includes are unchanged (`"crypto/..."` now resolves through `-I../shared`). `compile.sh` builds `setup_auth` from `../shared/crypto/setup_auth.cpp`.
 - Windows: `config.h` and `temp.h` include `"crypto/..."` instead of `"../crypto/..."`. The `.vcxproj` and `.filters` point at `..\shared\crypto\`.
-- The stale `crypto\handshake.hpp` entry in the Windows project is still there: see [008](../008-windows-project-cleanup.md).
+- The stale `crypto\handshake.hpp` entry in the Windows project is still there: see [008](008-windows-project-cleanup.md).

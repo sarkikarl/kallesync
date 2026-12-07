@@ -8,8 +8,6 @@ Some files use CRLF (Windows) and others use LF, including files in `linux/` (e.
 Add a `.gitattributes`:
 ```
 * text=auto eol=lf
-*.sln  text eol=crlf
-*.vcxproj* text eol=crlf
 *.rc   text eol=crlf
 *.ico  binary
 ```

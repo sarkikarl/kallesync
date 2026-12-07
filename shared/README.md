@@ -9,8 +9,8 @@ Code that `linux/` and `windows/` both build. Both sides compile these files fro
 | `crypto/` | Header-only crypto and the handshake, included as `"crypto/crypto.hpp"` and `"crypto/handshake.hpp"`. `setup_auth.cpp` is a Linux-only tool that `compile.sh` builds. |
 
 How each side finds them:
-- **Linux:** `compile.sh` passes `-I../shared`, compiles `../shared/*.cpp` and builds `setup_auth` from `../shared/crypto/`.
-- **Windows:** `Kallesync.vcxproj` lists the files as `..\shared\...`, and every configuration has `$(ProjectDir)..\shared` in AdditionalIncludeDirectories.
+- **CMake:** [CMakeLists.txt](CMakeLists.txt) here builds the `kallesync_shared` library, which both sides link. Linking it also puts this folder on the include path.
+- **compile.sh (Linux):** passes `-I../shared`, compiles `../shared/*.cpp` and builds `setup_auth` from `../shared/crypto/`.
 
 Code here uses `#ifdef _WIN32` where the platforms differ. Build both sides after changing anything in this folder.
 

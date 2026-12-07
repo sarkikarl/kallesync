@@ -12,4 +12,4 @@ Files that are not built, or are leftovers:
 Once git history exists, delete them (git keeps the history), or move anything worth keeping into `docs/`.
 
 ## Done
-All of the above are deleted, `archive/` included. `linux/userside/launcher.cpp` had been renamed `stray-launcher.cpp` before it was removed. Left over in `windows/`: see [008](../008-windows-project-cleanup.md).
+All of the above are deleted, `archive/` included. `linux/userside/launcher.cpp` had been renamed `stray-launcher.cpp` before it was removed. Left over in `windows/`: see [008](008-windows-project-cleanup.md).
