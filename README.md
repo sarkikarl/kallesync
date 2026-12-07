@@ -13,6 +13,16 @@ Remote desktop for your own LAN: a Linux machine streams its screen and audio to
 - **Encryption.** ChaCha20-Poly1305 from libsodium, with per-session keys: separate keys for video, audio and telemetry, and a separate nonce stream for each telemetry direction. Each side drops packets from other addresses, and replayed or older packets.
 - **Windows viewer.** A Win32 + Direct3D 11 window (F11 or Alt+Enter for full screen). The state of both sides is printed to the viewer's console about once a second.
 
+## Security
+> **The login handshake is not a PAKE (password-authenticated key exchange) yet.** CPace or OPAQUE is planned in [TODO 016](TODO/016-handshake-follow-ups.md).
+
+What that means today:
+- **Someone who only listens** can't guess the password from a recorded handshake. The one-time X25519 keys stop that.
+- **Someone who can pose as the Linux machine** can. A host on the LAN that answers the viewer's hello before the backend does (for example after ARP spoofing) gets the viewer's response, sealed with a key made from the KalleSync password. It can then guess that password offline, at one Argon2id run (2 passes over 64 MiB) per guess. If it finds it, it can also read the Linux username and password sealed in that response.
+- **`kallesync-setup-auth` accepts any non-empty password,** so the guessing is only as slow as the password is strong.
+
+Until the PAKE lands, use KalleSync only on a network you trust, don't make its ports reachable from the internet, and choose a long random KalleSync password.
+
 ## Repository layout
 ```
 KalleSync/
@@ -170,4 +180,4 @@ Linux files from older versions may still list `kbmRecvPort`, `audioPort`, `disp
 ## License
 MIT © sarkikarl: https://github.com/sarkikarl
 
-Exception: the kmscap server in `linux/kmscap/` is a separate program under GPL-3.0 (see its [NOTICE.md](linux/kmscap/NOTICE.md)); its protocol headers and test client are MIT. KalleSync talks to it only over its Unix socket and never includes or links its code.
+Exception: the kmscap server in `linux/kmscap/` is a separate program under GPL-3.0, partly derived from the Linux KMS capture in [Sunshine](https://github.com/LizardByte/Sunshine) by LizardByte and the Sunshine contributors (see its [NOTICE.md](linux/kmscap/NOTICE.md) for the credits); its protocol headers and test client are MIT. KalleSync talks to it only over its Unix socket and never includes or links its code.
