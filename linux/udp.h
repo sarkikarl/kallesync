@@ -26,7 +26,7 @@
 
 int SetUdp(std::string ip, int port);
 
-void sendFrame(CompressedFrame frame/*, RollingKeyManager encyptor*/);
+void sendFrame(const CompressedFrame& frame);
 
 int udpClean();
 

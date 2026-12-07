@@ -15,20 +15,17 @@
 #include "protocol.h"
 #include "MainInterface.h"
 #include "main.h"
-#include "crypto/handshake.hpp"
+#include "handshake.h"
 #include "session.h"
 #include "launcher.h"
 
 #include <thread>
-#include <cerrno>
 #include <cstdio>
 #include <csignal>
 #include <cstring>
-#include <fcntl.h>
 #include <unistd.h>
+#include <arpa/inet.h>
 #include <sys/socket.h>
-#include <sys/stat.h>
-#include "getres.hpp"
 
 //=============================================================================
 // GLOBALS
@@ -36,6 +33,7 @@
 
 static ToLinux  incoming;
 static FromLinux outgoing;
+static SessionInfo g_sessionInfo;   // the desktop session the handshake logged the viewer into
 
 //=============================================================================
 // SHUTDOWN
@@ -105,239 +103,6 @@ static void startWorker(Worker& w, void (*fn)()) {
 // wait, audio within its 1 s accept() timeout, or as soon as the audio bridge closes its socket.
 static void joinWorker(Worker& w) {
     if (w.thread.joinable()) w.thread.join();
-}
-
-//=============================================================================
-// HANDSHAKE — 3-step auth + session key exchange
-//=============================================================================
-
-// Reads the key from g_config->authKeyPath (default /etc/kallesync/auth.key). Like sshd
-// with its host keys, it refuses a key file other users can read or write.
-static bool loadAuthKey(crypto::AuthKeyFile& key) {
-    const char* path = g_config->authKeyPath.c_str();
-    int fd = open(path, O_RDONLY | O_CLOEXEC);
-    if (fd < 0) {
-        printf("ERROR: can't open auth key %s (%s). Create it with: sudo ./install.sh\n",
-               path, strerror(errno));
-        return false;
-    }
-    struct stat st;
-    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
-        printf("ERROR: auth key %s is not a regular file.\n", path);
-        close(fd);
-        return false;
-    }
-    if (st.st_mode & (S_IRWXG | S_IRWXO)) {
-        printf("ERROR: auth key %s is open to other users (mode %03o). Fix with: sudo chmod 600 %s\n",
-               path, (unsigned)(st.st_mode & 0777), path);
-        close(fd);
-        return false;
-    }
-    // One byte more than a key, so a longer file shows up as the wrong size.
-    uint8_t buf[sizeof(crypto::AuthKeyFile) + 1];
-    ssize_t n = read(fd, buf, sizeof(buf));
-    close(fd);
-    bool ok = n == (ssize_t)sizeof(key);
-    if (ok) {
-        memcpy(&key, buf, sizeof(key));
-        ok = crypto::auth_key_file_ok(key);
-    }
-    explicit_bzero(buf, sizeof(buf));
-    if (n == (ssize_t)crypto::KEY_SIZE) {
-        printf("ERROR: auth key %s is in the old format (unsalted SHA-256), which this version "
-               "refuses. Make a new one: sudo kallesync-setup-auth (the password can stay the "
-               "same), and update the Windows viewer too.\n", path);
-        return false;
-    }
-    if (!ok) {
-        printf("ERROR: auth key %s is corrupt or from another KalleSync version. "
-               "Make a new one: sudo kallesync-setup-auth\n", path);
-        return false;
-    }
-    return true;
-}
-
-static SessionInfo g_sessionInfo;
-
-
-// Step 4 goes out encrypted with the auth key. Random counter so the nonce never repeats.
-static void sendConfig(const HandshakeConfig& cfg, const uint8_t* key, udpClient& client) {
-    uint8_t out[sizeof(HandshakeConfig) + crypto::OVERHEAD];
-    uint64_t counter;
-    crypto::gen_random(reinterpret_cast<uint8_t*>(&counter), sizeof(counter));
-    size_t n = crypto::encrypt_packet(key, counter, 98,
-                                      reinterpret_cast<const uint8_t*>(&cfg), sizeof(cfg), out);
-    udpSend(reinterpret_cast<const char*>(out), n, client);
-}
-
-static bool handshakeInner(udpServer& server, udpClient& client, const crypto::AuthKeyFile& auth);
-
-// Loads the auth key, runs the handshake, and wipes the key on every exit path.
-static bool handshake(udpServer& server, udpClient& client) {
-    crypto::AuthKeyFile auth;
-    if (!loadAuthKey(auth)) return false;
-    bool ok = handshakeInner(server, client, auth);
-    explicit_bzero(&auth, sizeof(auth));
-    return ok;
-}
-
-static bool handshakeInner(udpServer& server, udpClient& client, const crypto::AuthKeyFile& auth) {
-    const uint8_t* auth_key = auth.key;
-
-    printf("Waiting for Windows hello on port %u...\n", g_config->handshakePortRec);
-
-    // Step 1: Wait for "KALLE\0\0\0" hello from Windows
-    // (the socket has a 100 ms receive timeout, so a stop request is seen while waiting)
-    while (!udpServerGet(server)) {
-        if (!g_running) return false;
-        usleep(1000);
-    }
-    if (server.bytesReceived < KALLE_HELLO_LEN ||
-        memcmp(server.buf, KALLE_HELLO, KALLE_HELLO_LEN) != 0) {
-        printf("Handshake: unexpected hello packet — aborting\n");
-        return false;
-    }
-
-    // Step 2: Send challenge, with the salt and Argon2id cost Windows derives the key with
-    HandshakeChallenge chall;
-    crypto::gen_challenge(chall.challenge);
-    chall.kdf = auth.kdf;
-    udpSend(reinterpret_cast<const char*>(&chall), sizeof(chall), client);
-
-    // Step 3: Receive HMAC response + encrypted credentials + Windows' listen ports
-    while (!udpServerGet(server)) {
-        if (!g_running) return false;
-        usleep(1000);
-    }
-    if (server.bytesReceived < (int)sizeof(HandshakeResponse)) {
-        printf("Handshake: response too short\n");
-        return false;
-    }
-    HandshakeResponse resp;
-    memcpy(&resp, server.buf, sizeof(resp));
-
-    // Step 4: Verify HMAC
-    if (!crypto::verify_response(auth_key, chall.challenge, resp.response)) {
-        printf("Handshake: authentication FAILED — wrong password, a Windows viewer older than "
-               "this backend, or a spoofed connection\n");
-        HandshakeConfig reject = {};
-        reject.auth_ok = 0;
-        reject.login_ok = 0;
-        sendConfig(reject, auth_key, client);
-        return false;
-    }
-
-    printf("Handshake: HMAC verified — decrypting login credentials...\n");
-
-    // Windows picked these ports; Linux sends to them
-    setWinPorts(resp.winKbmRecv, resp.winAudio, resp.winDisplay);
-
-    // Step 5: Decrypt login credentials from the response
-    g_sessionKeys = crypto::gen_session_keys();
-
-    HandshakeConfig cfg = {};
-    cfg.auth_ok = 1;
-    cfg.kbmSend  = g_config->toWin.kbmSendPort;
-    cfg.keys     = g_sessionKeys;
-
-    if (resp.login_enc_len > sizeof(resp.login_enc)) {
-        printf("Handshake: bad login length\n");
-        cfg.login_ok = 0;
-        cfg.login_error = LE_BAD_CREDS;
-        sendConfig(cfg, auth_key, client);
-        return false;
-    }
-
-    uint8_t login_dec[sizeof(LoginRequest)];
-    size_t login_dec_len = crypto::decrypt_packet(
-        auth_key,
-        resp.login_enc, resp.login_enc_len,
-        login_dec);
-
-    if (login_dec_len != sizeof(LoginRequest)) {
-        printf("Handshake: failed to decrypt login credentials\n");
-        cfg.login_ok = 0;
-        cfg.login_error = LE_BAD_CREDS;
-        sendConfig(cfg, auth_key, client);
-        return false;
-    }
-
-    LoginRequest req;
-    memcpy(&req, login_dec, sizeof(req));
-    req.username[63]  = '\0';
-    req.password[127] = '\0';
-    explicit_bzero(login_dec, sizeof(login_dec));
-
-    printf("Handshake: authenticating user '%s' via PAM...\n", req.username);
-
-    // Step 6: PAM authentication
-    if (!pamAuthenticate(req.username, req.password)) {
-        printf("Handshake: PAM authentication failed\n");
-        explicit_bzero(req.password, sizeof(req.password));
-        cfg.login_ok = 0;
-        cfg.login_error = LE_BAD_CREDS;
-        sendConfig(cfg, auth_key, client);
-        return false;
-    }
-    explicit_bzero(req.password, sizeof(req.password));
-
-    // Step 7: Find or create user session
-    // A stop request ends waitForSession early. Windows then gets a "session failed" reply
-    // instead of waiting out its 90 s timeout.
-    if (waitForSession(req.username, g_sessionInfo, 3)) {
-        printf("Handshake: existing session detected\n");
-    } else {
-        if (!g_running) {   // stopping: don't restart GDM
-            cfg.login_ok = 0;
-            cfg.login_error = LE_SESSION_FAIL;
-            sendConfig(cfg, auth_key, client);
-            return false;
-        }
-        printf("Handshake: no session — starting GDM autologin...\n");
-        if (!gdmStartSession(req.username)) {
-            cfg.login_ok = 0;
-            cfg.login_error = LE_SESSION_FAIL;
-            sendConfig(cfg, auth_key, client);
-            return false;
-        }
-        if (!waitForSession(req.username, g_sessionInfo, 60)) {
-            gdmCleanupAutologin();
-            cfg.login_ok = 0;
-            cfg.login_error = g_running ? LE_TIMEOUT : LE_SESSION_FAIL;
-            sendConfig(cfg, auth_key, client);
-            return false;
-        }
-        gdmCleanupAutologin();
-    }
-
-    applySessionEnv(g_sessionInfo);
-
-    // Size of the monitor capture streams, asked from kmscap now that the session's display is
-    // up (autologin can change the mode). Windows scales the mouse to it.
-    uint16_t w = 1920, h = 1080;   // fallback
-    if (!getScreenSize(w, h)){
-        printf("Handshake: couldn't read screen size, using 1920x1080\n");
-        std::cout << "do you want to continure?(y/n)\n";
-        char c;
-        std::cin >> c;
-        if(c != 'y'){
-            exit(1);
-        }
-    }
-    cfg.linWidth  = w;
-    cfg.linHeight = h;
-
-    // Pointer range must match the size Windows will scale the mouse to.
-    // Created now, not on the first mouse packet, because creation blocks for ~1s.
-    initInputDevice(w, h);
-
-    cfg.login_ok = 1;
-    cfg.login_error = LE_NONE;
-
-    // Step 8: Send encrypted config with session keys + login success
-    sendConfig(cfg, auth_key, client);
-    printf("Handshake complete — authenticated, logged in, session keys active.\n");
-    return true;
 }
 
 //=============================================================================
@@ -420,14 +185,6 @@ int main(int argc, char** argv) {
     }
 
     udpServer tServer = InitConfig(configPath);
-
-    // Fail now if the auth key is missing, unsafe or old, not when Windows first connects.
-    {
-        crypto::AuthKeyFile key;
-        bool ok = loadAuthKey(key);
-        explicit_bzero(&key, sizeof(key));
-        if (!ok) return 1;
-    }
     InitThreadStructures();
 
     g_linuxState.back()->mainState = TS_RUNNING;
@@ -436,27 +193,18 @@ int main(int argc, char** argv) {
 
     printf("Init complete.\n");
 
-    // --- Handshake (blocking until Windows connects and authenticates) ---
-    udpServer handshakeServer = udpServerStart("any", g_config->handshakePortRec, 1024);
-    udpClient handshakeClient = udpClientStart(IntToIp(g_config->winIp).c_str(),
-                                               g_config->handshakePortSend);
-    struct timeval hsTimeout = { 0, 100000 };   // wake up to check g_running
-    setsockopt(handshakeServer.in, SOL_SOCKET, SO_RCVTIMEO, &hsTimeout, sizeof(hsTimeout));
-
-    bool handshakeOk = handshake(handshakeServer, handshakeClient);
-
-    // Done with handshake ports
-    udpServerCleanUp(handshakeServer);
-    udpClientCleanup(handshakeClient);
-
-    if (!handshakeOk) {
-        if (!g_running) {   // stopped while waiting for Windows: nothing else is running yet
+    // --- Handshake: until a viewer logs in. Failed logins don't end it (handshake.cpp). ---
+    // It loads the auth key first, so a missing, unsafe or old key fails now, not when
+    // Windows first connects.
+    HandshakeResult handshake = runHandshake(g_sessionInfo);
+    if (handshake != HandshakeResult::Ok) {
+        udpServerCleanUp(tServer);
+        if (handshake == HandshakeResult::Stopped) {   // nothing else is running yet
             printStopReason();
-            udpServerCleanUp(tServer);
             printf("Stopped.\n");
             return 0;
         }
-        printf("Handshake failed — exiting.\n");
+        printf("Exiting with an error.\n");   // runHandshake printed why
         return 1;
     }
 
@@ -479,6 +227,9 @@ int main(int argc, char** argv) {
 
     // Per-direction telem counters — different stream_ids prevent nonce reuse with same key
     static uint64_t telemSendCounter = 0;  // Linux→Windows, stream_id=0
+    // Windows→Linux packets with a lower counter are refused: a recorded packet played back
+    // would press its keys and move the mouse again.
+    uint64_t telemRecvNext = 0;
     int debugTick = 0;
 
     // Encrypted output buffer (stack — FromLinux is tiny)
@@ -488,14 +239,19 @@ int main(int argc, char** argv) {
 
     while (g_running) {
         if (udpServerGet(tServer)) {
-            // Decrypt incoming ToLinux from Windows (stream_id=1 = Windows→Linux)
-            size_t dec_len = crypto::decrypt_packet(
-                g_sessionKeys.telemKey,
-                reinterpret_cast<const uint8_t*>(tServer.buf),
-                (size_t)tServer.bytesReceived,
-                dec_in);
-
-            if (dec_len == sizeof(ToLinux)) {
+            // Decrypt incoming ToLinux from Windows (stream_id=1 = Windows→Linux). Anything
+            // else is dropped without a word: from another address, the wrong size, an old
+            // counter, or not authentic (spoofed or corrupt).
+            const uint8_t* pkt = reinterpret_cast<const uint8_t*>(tServer.buf);
+            const size_t   len = (size_t)tServer.bytesReceived;
+            uint64_t counter = 0;
+            uint32_t stream = 0;
+            if (ntohl(tServer.client.sin_addr.s_addr) == g_config->winIp &&
+                len == sizeof(ToLinux) + crypto::OVERHEAD &&
+                crypto::packet_nonce(pkt, len, counter, stream) &&
+                stream == 1 && counter >= telemRecvNext &&
+                crypto::decrypt_packet(g_sessionKeys.telemKey, pkt, len, dec_in) == sizeof(ToLinux)) {
+                telemRecvNext = counter + 1;
                 memcpy(&incoming, dec_in, sizeof(ToLinux));
 
                 *g_winState.back() = incoming.winState;
@@ -505,7 +261,6 @@ int main(int argc, char** argv) {
                 Kbm(incoming.kbm);
                 handleTelementry();
             }
-            // If dec_len==0 auth failed — silently drop (spoofed/corrupt packet)
         }
 
         // Encrypt and send FromLinux to Windows (stream_id=0 = Linux→Windows)

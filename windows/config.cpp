@@ -263,13 +263,14 @@ void InitConfig() {
     SecureZeroMemory(username, sizeof(username));
     SecureZeroMemory(authPassword, sizeof(authPassword));
 
+    // The handshake has printed what went wrong
     if (!cfg.auth_ok) {
-        printf("Authentication failed — cannot connect.\n");
+        printf("Not connected: the handshake didn't finish (the reason is above).\n");
         return;
     }
 
     if (!cfg.login_ok) {
-        printf("Login failed — session not started.\n");
+        printf("Not connected: the Linux login failed (the reason is above).\n");
         return;
     }
 

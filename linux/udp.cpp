@@ -1,6 +1,10 @@
 #include "udp.h"
 #include "threadStructures.h"
+#include "frame.h"
+#include <algorithm>
 #include <atomic>
+#include <cstdio>
+#include <vector>
 
 using namespace std;
 
@@ -48,15 +52,25 @@ int SetUdp(string ip, int port) {
     return 0;
 }
 
-// Frame counter — incremented once per sendFrame call
+// Frame counter — incremented once per sendFrame call. Never reset while the program runs,
+// so a nonce never repeats under the capture key, also when capture is restarted.
 static std::atomic<uint64_t> s_frameCounter{0};
 
-void sendFrame(CompressedFrame frame) {
+// Wire format in shared/frame.h. The viewer reads the frame's size from the JPEG, inside the
+// encryption: there is no metadata packet any more.
+void sendFrame(const CompressedFrame& frame) {
     const size_t jpeg_len = frame.data.size();
 
     // Encrypt entire JPEG frame once into a temporary buffer
     // Layout: [nonce:12][ciphertext:jpeg_len][tag:16]
     const size_t enc_len = jpeg_len + crypto::OVERHEAD;
+    if (enc_len > frame::MAX_BYTES) {   // the viewer would drop it
+        static bool told = false;
+        if (!told) printf("Capture: dropping frames over %zu MiB (this one: %zu bytes)\n",
+                          frame::MAX_BYTES >> 20, enc_len);
+        told = true;
+        return;
+    }
     std::vector<uint8_t> enc_buf(enc_len);
 
     crypto::encrypt_packet(
@@ -65,42 +79,30 @@ void sendFrame(CompressedFrame frame) {
         frame.data.data(), jpeg_len,
         enc_buf.data());
 
-    // Chunk the encrypted blob — same chunking protocol as before
+    // Chunk the encrypted blob
     const uint8_t* ptr = enc_buf.data();
     size_t remaining   = enc_len;
 
-    uint32_t total_chunks = (uint32_t)((enc_len + 1399) / 1400);  // ceil(enc_len / 1400)
+    uint32_t total_chunks = (uint32_t)((enc_len + frame::CHUNK_DATA - 1) / frame::CHUNK_DATA);
     uint32_t chunk_index  = 0;
 
-    static uint32_t iteration = 0;
-    if (iteration > 256) iteration = 0;
-    uint32_t current_iteration = iteration++;
+    static uint32_t number = 0;   // frame number, 0..frame::NUMBERS-1
+    const uint32_t current_number = number;
+    number = (number + 1) % frame::NUMBERS;
 
     while (remaining > 0) {
-        size_t chunk_size = std::min(size_t(1400), remaining);
+        size_t chunk_size = std::min(frame::CHUNK_DATA, remaining);
 
-        unsigned char send_buffer[1400 + 13];
-        send_buffer[0] = 0;  // type 0 = chunk
-        memcpy(send_buffer + 1,  &current_iteration, 4);
-        memcpy(send_buffer + 5,  &chunk_index,       4);
-        memcpy(send_buffer + 9,  &total_chunks,      4);
-        memcpy(send_buffer + 13, ptr, chunk_size);
+        unsigned char send_buffer[frame::CHUNK_MAX];
+        frame::write_header(send_buffer, current_number, chunk_index, total_chunks);
+        memcpy(send_buffer + frame::CHUNK_HEADER, ptr, chunk_size);
 
-        sendto(out, send_buffer, 13 + chunk_size, 0, (sockaddr*)&server, sizeof(server));
+        sendto(out, send_buffer, frame::CHUNK_HEADER + chunk_size, 0, (sockaddr*)&server, sizeof(server));
 
         ptr       += chunk_size;
         remaining -= chunk_size;
         chunk_index++;
     }
-
-    // Metadata packet — carries width/height/format for this frame
-    unsigned char metaData[17];
-    metaData[0] = 1;  // type 1 = metadata
-    memcpy(metaData + 1,  &current_iteration, 4);
-    memcpy(metaData + 5,  &frame.width,       4);
-    memcpy(metaData + 9,  &frame.height,      4);
-    memcpy(metaData + 13, &frame.pixel_format, 4);
-    sendto(out, metaData, 17, 0, (sockaddr*)&server, sizeof(server));
 }
 
 int udpClean() {

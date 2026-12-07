@@ -28,6 +28,7 @@ SOURCE_FILES=(
     "audio.cpp"
     "session.cpp"
     "launcher.cpp"
+    "handshake.cpp"         # logs the Windows viewer in
     "kmscapture/kmscapture.cpp" # screen capture through the kmscap server
 )
 

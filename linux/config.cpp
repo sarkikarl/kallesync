@@ -106,6 +106,7 @@ udpServer InitConfig(const char* configPath) {
     s_config.handshakePortRec = 55070;
     s_config.handshakePortSend = 55071;
     s_config.authKeyPath = DEFAULT_AUTH_KEY_PATH;
+    s_config.configPath = configPath ? configPath : DEFAULT_CONFIG_PATH;
 
     // Windows picks its listen ports and sends them in the handshake (setWinPorts).
     // 0 means not known yet; capture and audio wait for a non-zero port.

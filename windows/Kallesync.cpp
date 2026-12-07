@@ -621,7 +621,7 @@ int WINAPI WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLin
 
     InitConfig();
     if (!g_config) {
-        MessageBox(NULL, L"Authentication failed — check password and try again.", L"KalleSync", MB_OK);
+        MessageBox(NULL, L"Could not connect to Linux. The console window says why.", L"KalleSync", MB_OK);
         CleanupDirectX();
         return 1;
     }

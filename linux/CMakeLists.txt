@@ -25,6 +25,7 @@ add_executable(kallesync
     audio.cpp
     session.cpp
     launcher.cpp
+    handshake.cpp
     kmscapture/kmscapture.cpp)
 # kmscapture talks to the kmscap server over its socket and needs only kmscap's MIT
 # protocol headers. Never add kmscap/src (the GPL server) here: the
@@ -53,6 +54,17 @@ target_link_libraries(setup_auth PRIVATE kallesync_shared kallesync_options)
 option(KALLESYNC_BUILD_KMSCAP "Build kmscap, the screen capture server (GPL-3.0, linux/kmscap)" ON)
 if(KALLESYNC_BUILD_KMSCAP)
     add_subdirectory(kmscap)
+endif()
+
+# ---- unit tests for the backend's own logic (login lockout, retries) ----------------------
+# Built when GoogleTest is found (apt install libgtest-dev), like shared/tests.
+find_package(GTest)
+if(GTest_FOUND)
+    add_executable(kallesync_linux_tests tests/test_login_limiter.cpp tests/test_retry.cpp)
+    target_include_directories(kallesync_linux_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(kallesync_linux_tests PRIVATE kallesync_options GTest::gtest_main)
+    include(GoogleTest)
+    gtest_discover_tests(kallesync_linux_tests)
 endif()
 
 # KalleSync is MIT and only talks to kmscap over its socket. Check that no KalleSync source

@@ -51,6 +51,11 @@ void Telemain() {
     // Per-direction counters
     // Windows→Linux: stream_id=1, Linux→Windows: stream_id=0
     uint64_t telemSendCounter = 0;
+    uint64_t telemRecvNext = 0;   // lowest counter still accepted from Linux: replays are dropped
+
+    // Only the Linux machine's packets count
+    in_addr linuxAddr = {};
+    inet_pton(AF_INET, g_config->linuxIP, &linuxAddr);
 
     // Encrypted send buffer (stack — ToLinux is small)
     uint8_t enc_out[sizeof(ToLinux) + crypto::OVERHEAD];
@@ -82,19 +87,23 @@ void Telemain() {
         // --- Receive and decrypt FromLinux (stream_id=0 = Linux→Windows) ---
         // Drain whatever arrived since last tick; returns false at once when empty.
         while (udpServerGet(server)) {
-            size_t dec_len = crypto::decrypt_packet(
-                g_config->sessionKeys.telemKey,
-                reinterpret_cast<const uint8_t*>(server.buf),
-                (size_t)server.bytesReceived,
-                dec_in);
+            const uint8_t* pkt = reinterpret_cast<const uint8_t*>(server.buf);
+            const size_t len = (size_t)server.bytesReceived;
+            uint64_t counter = 0;
+            uint32_t stream = 0;
+            // Not from Linux, the wrong size, forged, old or repeated: dropped silently
+            if (server.client.sin_addr.s_addr != linuxAddr.s_addr ||
+                len != sizeof(FromLinux) + crypto::OVERHEAD ||
+                !crypto::packet_nonce(pkt, len, counter, stream) ||
+                stream != 0 || counter < telemRecvNext ||
+                crypto::decrypt_packet(g_config->sessionKeys.telemKey, pkt, len, dec_in) != sizeof(FromLinux))
+                continue;
+            telemRecvNext = counter + 1;
 
-            if (dec_len == sizeof(FromLinux)) {
-                memcpy(&incoming, dec_in, sizeof(FromLinux));
-                *g_linuxState.back() = incoming.linuxState;
-                g_linuxState.swap();
-                *g_linuxState.back() = *g_linuxState.front();
-            }
-            // dec_len==0 means auth failed — drop silently
+            memcpy(&incoming, dec_in, sizeof(FromLinux));
+            *g_linuxState.back() = incoming.linuxState;
+            g_linuxState.swap();
+            *g_linuxState.back() = *g_linuxState.front();
         }
 
         if (++debugTick >= 70) {

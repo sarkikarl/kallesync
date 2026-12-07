@@ -5,7 +5,7 @@
 ## Problem
 `crypto::derive_auth_key()` stores `SHA256(password)` in `auth.key` (see `shared/crypto/crypto.hpp`). That is fast to brute-force, and the lack of a salt means identical passwords give identical keys. Anyone who can read `auth.key`, or who records a handshake (challenge + HMAC response), can guess passwords offline.
 
-The other handshake notes that were here (unauthenticated hello, no timeouts, no rate limit, unauthenticated frame metadata) moved to [015](../015-handshake-hardening.md).
+The other handshake notes that were here (unauthenticated hello, no timeouts, no rate limit, unauthenticated frame metadata) moved to [015](015-handshake-hardening.md).
 
 ## Proposed fix
 - Use a slow, salted KDF (Argon2id or PBKDF2-HMAC-SHA256 with a high iteration count). Store `salt || key` in `auth.key` and send the salt in the challenge.

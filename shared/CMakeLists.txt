@@ -1,12 +1,14 @@
 # Code both sides build: the wire protocol, the UDP helpers and crypto/.
-# Consumers include "protocol.h", "udpClient.h", "udpServer.h", "crypto/crypto.hpp" and
-# "crypto/handshake.hpp". crypto/setup_auth.cpp is a Linux-only tool, built in linux/.
+# Consumers include "protocol.h", "frame.h", "udpClient.h", "udpServer.h",
+# "crypto/crypto.hpp" and "crypto/handshake.hpp". crypto/setup_auth.cpp is a Linux-only
+# tool, built in linux/.
 add_library(kallesync_shared STATIC
     udpClient.cpp
     udpServer.cpp
     udpClient.h
     udpServer.h
     protocol.h
+    frame.h
     crypto/crypto.hpp
     crypto/handshake.hpp)
 target_include_directories(kallesync_shared PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -24,10 +26,12 @@ else()
     target_link_libraries(kallesync_shared PUBLIC PkgConfig::KALLESYNC_SODIUM)
 endif()
 
-# Unit tests for crypto/, in tests/. Built when GoogleTest is found: apt install libgtest-dev.
+# Unit tests for crypto/, the handshake and frame.h, in tests/. Built when GoogleTest is
+# found: apt install libgtest-dev.
 find_package(GTest)
 if(GTest_FOUND)
-    add_executable(kallesync_shared_tests tests/test_crypto.cpp)
+    add_executable(kallesync_shared_tests tests/test_crypto.cpp tests/test_handshake.cpp
+                                          tests/test_frame.cpp)
     target_link_libraries(kallesync_shared_tests PRIVATE kallesync_shared kallesync_options GTest::gtest_main)
     include(GoogleTest)
     gtest_discover_tests(kallesync_shared_tests)

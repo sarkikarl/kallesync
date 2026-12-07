@@ -10,11 +10,10 @@
 //   kallesync-setup-auth picks a random salt and stores key = Argon2id(password, salt) in
 //   auth.key, with the salt and the Argon2id cost. Never the password itself.
 //
-// Handshake (wire structs in handshake.hpp):
-//   1. Linux sends a 32-byte random challenge, plus the salt and cost from auth.key
-//   2. Windows: user's password → derive_auth_key() → compute_response()
-//   3. Linux: verify_response() with the key from auth.key
-//   4. If valid: gen_session_keys() → send SessionKeys in HandshakeConfig
+// Handshake: see handshake.hpp. Linux sends a random challenge with the salt and cost from
+// auth.key; the viewer derives the auth key from the password with derive_auth_key(). Both
+// sides then mix it with one-time X25519 keys into a key for that handshake only, and Linux
+// sends the SessionKeys (gen_session_keys()) sealed with it.
 //
 // Session key usage:
 //   captureKey: Linux encrypts frames, Windows decrypts
@@ -53,12 +52,10 @@ constexpr size_t NONCE_SIZE     = crypto_aead_chacha20poly1305_ietf_NPUBBYTES;  
 constexpr size_t TAG_SIZE       = crypto_aead_chacha20poly1305_ietf_ABYTES;     // 16
 constexpr size_t OVERHEAD       = NONCE_SIZE + TAG_SIZE;  // 28 bytes per packet
 constexpr size_t CHALLENGE_SIZE = 32;
-constexpr size_t RESPONSE_SIZE  = crypto_auth_hmacsha256_BYTES;                  // 32
 constexpr size_t SALT_SIZE      = crypto_pwhash_argon2id_SALTBYTES;              // 16
 
 static_assert(KEY_SIZE == 32 && NONCE_SIZE == 12 && TAG_SIZE == 16 && SALT_SIZE == 16,
               "wire sizes changed");
-static_assert(KEY_SIZE == crypto_auth_hmacsha256_KEYBYTES, "the auth key is also the HMAC key");
 
 // Argon2id cost of new auth keys: libsodium's "interactive" level, 2 passes over 64 MiB.
 // The viewer pays it once per connection, about 0.1 s. auth.key records the cost, so a
@@ -133,6 +130,11 @@ inline void gen_random(uint8_t* buf, size_t len) {
     randombytes_buf(buf, len);
 }
 
+// Overwrites secrets with zeros in a way the compiler can't optimise away.
+inline void wipe(void* buf, size_t len) {
+    sodium_memzero(buf, len);
+}
+
 // ============================================================================
 // Authentication
 // ============================================================================
@@ -175,23 +177,6 @@ inline void gen_challenge(uint8_t challenge[CHALLENGE_SIZE]) {
     gen_random(challenge, CHALLENGE_SIZE);
 }
 
-// Windows calls: compute HMAC response to Linux's challenge.
-// response = HMAC-SHA256(auth_key, challenge)
-inline void compute_response(const uint8_t auth_key[KEY_SIZE],
-                             const uint8_t challenge[CHALLENGE_SIZE],
-                             uint8_t response[RESPONSE_SIZE]) {
-    crypto_auth_hmacsha256(response, challenge, CHALLENGE_SIZE, auth_key);
-}
-
-// Linux calls: verify Windows's response against the stored auth key.
-// Constant-time comparison. Returns true if authenticated.
-inline bool verify_response(const uint8_t stored_auth_key[KEY_SIZE],
-                            const uint8_t challenge[CHALLENGE_SIZE],
-                            const uint8_t response[RESPONSE_SIZE]) {
-    return crypto_auth_hmacsha256_verify(response, challenge, CHALLENGE_SIZE,
-                                         stored_auth_key) == 0;
-}
-
 // ============================================================================
 // Session key generation (Linux calls after successful auth)
 // ============================================================================
@@ -231,6 +216,20 @@ inline size_t encrypt_packet(const uint8_t* key,
         nullptr, 0,                  // no additional data
         nullptr, nonce, key);
     return in_len + OVERHEAD;
+}
+
+// Reads the counter and stream id from a packet's nonce, before decrypting it. Receivers use
+// the counter to refuse a packet older than the newest one they accepted, so a recorded
+// packet can't be played back (raise the limit only after decrypt_packet accepts the packet:
+// anyone can write a large counter into a forged one). False if the packet is too short.
+inline bool packet_nonce(const uint8_t* packet, size_t packet_len,
+                         uint64_t& counter, uint32_t& stream_id) {
+    if (packet_len < OVERHEAD) return false;
+    counter = 0;
+    for (int i = 7; i >= 0; i--) counter = (counter << 8) | packet[i];
+    stream_id = uint32_t(packet[8]) | uint32_t(packet[9]) << 8 |
+                uint32_t(packet[10]) << 16 | uint32_t(packet[11]) << 24;
+    return true;
 }
 
 // Returns decrypted length, or 0 if the packet is too short or its tag doesn't verify.

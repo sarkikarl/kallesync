@@ -1,6 +1,6 @@
 # KalleSync
 
-Remote desktop for your own LAN: a Linux machine streams its screen and audio to a Windows viewer, and the Windows side sends keyboard and mouse input back. All traffic after login is encrypted, except a small header on each video frame that carries its size.
+Remote desktop for your own LAN: a Linux machine streams its screen and audio to a Windows viewer, and the Windows side sends keyboard and mouse input back. All traffic after login is encrypted and authenticated. Only the chunk numbers on video packets are in the clear.
 
 > **Status:** work in progress. It works on the author's setup. Known issues and planned work are in [TODO/](TODO/).
 
@@ -8,8 +8,9 @@ Remote desktop for your own LAN: a Linux machine streams its screen and audio to
 - **Screen streaming.** KMS/DRM capture through the bundled [kmscap](linux/kmscap/) server (cursor included, works under Wayland and Xorg), JPEG compression with libjpeg-turbo, UDP transport. The viewer follows resolution changes.
 - **Audio streaming.** Whatever is playing on Linux, taken from the default output's monitor through PulseAudio (or PipeWire's PulseAudio server). A small bridge runs as the logged-in user and hands the sound to the root backend over a Unix socket. Windows plays it through WASAPI.
 - **Input.** Windows captures the keyboard and mouse with low-level hooks and sends Linux key codes. Linux injects them through two virtual `uinput` devices: a keyboard and an absolute pointer.
-- **Authentication.** A shared password (Argon2id key, HMAC challenge/response) followed by a real Linux login through PAM. If the user isn't logged in, KalleSync can start a GDM session for them.
-- **Encryption.** ChaCha20-Poly1305 from libsodium, with per-session keys: separate keys for video, audio and telemetry, and a separate nonce stream for each telemetry direction.
+- **Authentication.** A shared password (Argon2id key, and a one-time X25519 key per handshake, so a recorded handshake doesn't help anyone guess the password) followed by a real Linux login through PAM. If the user isn't logged in, KalleSync can start a GDM session for them.
+- **Login limits.** Only the configured Windows address (`winIp`) may log in. Two failed logins from it within 5 minutes lock it out for 5 minutes. A failed login doesn't stop the backend.
+- **Encryption.** ChaCha20-Poly1305 from libsodium, with per-session keys: separate keys for video, audio and telemetry, and a separate nonce stream for each telemetry direction. Each side drops packets from other addresses, and replayed or older packets.
 - **Windows viewer.** A Win32 + Direct3D 11 window (F11 or Alt+Enter for full screen). The state of both sides is printed to the viewer's console about once a second.
 
 ## Repository layout
@@ -110,7 +111,7 @@ Each side reads a settings file with one `key=value` per line (`#` starts a comm
 
 | Key | Default | Meaning |
 |---|---|---|
-| `winIp` | `192.168.1.101` | Windows machine's IP (`install.sh` asks for it) |
+| `winIp` | `192.168.1.101` | Windows machine's IP (`install.sh` asks for it). Only this address may log in: packets from others are ignored |
 | `handshakePortRec` | 55070 | Linux listens for the handshake here |
 | `handshakePortSend` | 55071 | Linux sends its handshake replies to this port on Windows |
 | `authKey` | `/etc/kallesync/auth.key` | Where the auth key is |
@@ -130,29 +131,36 @@ Older versions kept `settings.kalle` and `auth.key` in `linux/`. `install.sh` mo
 Everything else is set up at connect time:
 - **Stream ports.** Windows picks free ports for the display, audio and input streams, and Linux picks one for telemetry, all from 49152–65535. They are swapped in the handshake. A firewall between the two machines must allow UDP on the two handshake ports and on 49152–65535.
 - **Screen size.** Linux sends its screen size in the handshake, which is used for mouse scaling. The viewer sizes its picture from each frame, so any Linux resolution works.
+  - If kmscap can't report the size (the monitor is off, or GDM is still changing the mode), Linux asks again every second for up to 5 minutes, and the viewer shows that it is waiting.
+  - If no size comes in 5 minutes, the login fails with "no screen" and the backend exits with an error. systemd starts it again 5 s later.
 
 Linux files from older versions may still list `kbmRecvPort`, `audioPort`, `displayPort` and `startMain`. These have no effect; `kallesync` prints a note for each, and they can be deleted.
 
 ## How it works
-1. **Handshake.** Windows sends a `KALLE` hello. Linux replies with a random challenge, plus the salt and Argon2id cost stored in `auth.key`. Windows derives the password key with Argon2id (64 MiB, about 0.1 s; it refuses a cost below that) and answers with three things:
-   - `HMAC-SHA256(password key, challenge)`.
-   - Its Linux login, encrypted with the password key.
-   - The three UDP ports it listens on.
-2. **Login.** Linux checks the HMAC against `/etc/kallesync/auth.key`, then checks the credentials with PAM. It finds the user's graphical session, or starts one through GDM autologin.
+1. **Handshake** (version 2; the details are in [shared/crypto/handshake.hpp](shared/crypto/handshake.hpp)). Linux answers `winIp` only.
+   - Windows sends a hello, padded to 128 bytes, so no answer is larger than the packet that asked for it.
+   - Linux replies with a random challenge, the salt and Argon2id cost stored in `auth.key`, and a one-time X25519 public key. The challenge is valid for 30 s and one response.
+   - Windows derives the password key with Argon2id (64 MiB, about 0.1 s; it refuses a cost below that) and makes its own one-time X25519 key.
+   - Both sides derive the handshake key: BLAKE2b keyed with the password key, over the challenge, both public keys and their X25519 shared secret.
+   - Windows answers with the challenge, its public key, and its Linux login plus the three UDP ports it listens on, sealed with the handshake key.
+2. **Login.** If Linux can open the sealed login, the password was right. Then it checks the credentials with PAM. It finds the user's graphical session, or starts one through GDM autologin. While it works, it sends sealed status messages, so the viewer knows it is still busy.
+   - A wrong password, or a login PAM refuses, counts as a failure for that address. The second failure within 5 minutes locks it out for 5 minutes.
+   - A wrong password and a lockout are reported in the clear. Everything after the password check is sealed and numbered, so it can't be forged or replayed.
+   - After a failed login, Linux waits for the next try.
 3. **Session setup.**
-   - Linux asks kmscap for the screen size and creates the virtual keyboard and pointer at that size.
-   - It generates session keys and sends them back, encrypted with the password key, together with the screen size and its own telemetry port.
+   - Linux asks kmscap for the screen size and creates the virtual keyboard and pointer at that size. If kmscap can't report it, Linux asks again every second for up to 5 minutes (see Screen size above).
+   - It generates session keys and sends them back sealed with the handshake key, together with the screen size and its own telemetry port.
    - It starts the audio bridge as the logged-in user.
-4. **Streams.** All UDP, each encrypted with its own session key.
+4. **Streams.** All UDP, each encrypted with its own session key. Every packet carries a counter: the receiver drops packets from any address but the other machine's, and packets older than the last one it accepted.
    - **Telemetry/input loop:** Windows sends keyboard, mouse and its state about 70 times a second; Linux answers with its state.
-   - **Capture thread:** frames from kmscap (`/run/kmscap/kmscap.sock`), compressed to JPEG (quality 95), encrypted and sent in 1400-byte chunks. A small unencrypted metadata packet with the frame's size and pixel format follows each frame. The thread starts when Windows' first telemetry packet asks for capture.
+   - **Capture thread:** frames from kmscap (`/run/kmscap/kmscap.sock`), compressed to JPEG (quality 95), encrypted and sent in 1400-byte chunks. The viewer checks each chunk header and reads the picture size from the JPEG itself, after decryption. The thread starts when Windows' first telemetry packet asks for capture.
    - **Audio thread:** 48 kHz stereo 16-bit PCM from the bridge over `/var/lib/kallesync/audio.sock`, sent in 5 ms packets.
 5. **Stopping.** `systemctl stop kallesync` (SIGTERM) or Ctrl+C (SIGINT) shuts the backend down cleanly. It stops the audio bridge, waits for the capture and audio threads, closes its sockets and removes `/var/lib/kallesync/audio.sock`. A second Ctrl+C ends it at once. If the backend dies, the kernel stops the bridge too.
 
 ## Development
 - **Linux:** edit in `linux/`, then run `./start.sh` in the repository root. It rebuilds with CMake, installs the build and restarts `kallesync.service`, then follows its log. `KALLESYNC_PRESET=linux-debug ./start.sh` installs a debug build instead (`linux-asan` for ASan + UBSan). `linux/compile.sh` still builds without CMake. `linux/setup_vscode.sh` writes IntelliSense settings for VS Code.
 - **CMake (both sides):** presets `linux-debug`, `linux-release`, `linux-asan` (ASan + UBSan), `windows-debug` and `windows-release`. Each builds into `build/<preset>/`.
-  - `ctest --preset linux-release` runs the crypto tests in `shared/tests/` (known-answer vectors, tampering, the auth key and a handshake without the network), kmscap's tests, and the license boundary check, which makes sure no KalleSync program includes or links kmscap's GPL server code. The unit tests need GoogleTest: `sudo apt install libgtest-dev`.
+  - `ctest --preset linux-release` runs the tests in `shared/tests/` (crypto known-answer vectors, tampering, the auth key, both sides of the handshake without the network, and video frame reassembly) and `linux/tests/` (the login lockout and the screen-size wait), kmscap's tests, and the license boundary check, which makes sure no KalleSync program includes or links kmscap's GPL server code. The unit tests need GoogleTest: `sudo apt install libgtest-dev`.
   - Warnings are on: `-Wall -Wextra` / `/W4`.
 - **Windows:** `Kallesync.cpp` is the Win32 + Direct3D 11 window. Everything else (handshake, settings, decoding, telemetry, input hooks, audio) is in the `kallesync_viewer_core` library, so another front end can link the same code.
 - Known issues and planned work are in [TODO/](TODO/).

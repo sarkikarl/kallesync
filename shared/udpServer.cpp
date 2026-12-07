@@ -109,8 +109,10 @@ bool udpServerGet(udpServer& input) {
     int bytesIn = recvfrom(input.in, input.buf, input.buffersize, 0, (sockaddr*)&input.client, &input.clientLength);//grabs message and stores client
     if (bytesIn == -1) {
 #ifdef _WIN32
-        if (WSAGetLastError() == WSAEWOULDBLOCK) {
-            return false;  // No data available, not an error
+        // No data yet (non-blocking socket), or none within the receive timeout: not an error
+        const int err = WSAGetLastError();
+        if (err == WSAEWOULDBLOCK || err == WSAETIMEDOUT) {
+            return false;
         }
 #else
         // No data within the receive timeout, or a signal came in (Linux: SIGINT/SIGTERM,

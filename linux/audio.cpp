@@ -48,7 +48,10 @@ void audioCapture() {
 
     uint8_t  pcmBuf[PCM_CHUNK];
     uint8_t  encBuf[PCM_CHUNK + crypto::OVERHEAD];
-    uint64_t sendCounter = 0;
+    // static: the count goes on when this thread is started again (Windows can stop and
+    // restart capture). Starting over at 0 would repeat nonces under the same audio key, and
+    // the viewer refuses packets older than the newest it played.
+    static uint64_t sendCounter = 0;
 
     while (keepRunning()) {
         int client_fd = wait_for_client(server_fd);

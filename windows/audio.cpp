@@ -134,10 +134,27 @@ void audio() {
     uint8_t  encBuffer[BUFFER_SIZE + crypto::OVERHEAD];
     int16_t  pcmBuffer[FRAMES_PER_PACKET * CHANNELS];
 
+    // Only the Linux machine's packets count, each once and in order (Linux sends stream 2)
+    in_addr linuxAddr = {};
+    inet_pton(AF_INET, g_config->linuxIP, &linuxAddr);
+    uint64_t recvNext = 0;   // lowest counter still accepted: replays are dropped
+
     while(true) {
-        int bytesIn = recvfrom(in, reinterpret_cast<char*>(encBuffer), sizeof(encBuffer), 0, nullptr, nullptr);
+        sockaddr_in from = {};
+        int fromLen = sizeof(from);
+        int bytesIn = recvfrom(in, reinterpret_cast<char*>(encBuffer), sizeof(encBuffer), 0,
+                               reinterpret_cast<sockaddr*>(&from), &fromLen);
         if (bytesIn == SOCKET_ERROR) {
             continue;
+        }
+
+        uint64_t counter = 0;
+        uint32_t stream = 0;
+        if (from.sin_addr.s_addr != linuxAddr.s_addr ||
+            bytesIn != (int)sizeof(encBuffer) ||
+            !crypto::packet_nonce(encBuffer, (size_t)bytesIn, counter, stream) ||
+            stream != 2 || counter < recvNext) {
+            continue;  // not from Linux, wrong size, old or repeated — drop
         }
 
         size_t dec_len = crypto::decrypt_packet(
@@ -148,6 +165,7 @@ void audio() {
         if (dec_len != BUFFER_SIZE) {
             continue;  // auth failed or wrong size — drop
         }
+        recvNext = counter + 1;
 
         UINT32 paddingFrames;
         audioClient->GetCurrentPadding(&paddingFrames);

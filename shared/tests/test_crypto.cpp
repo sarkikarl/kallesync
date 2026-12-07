@@ -1,10 +1,9 @@
-// Tests for shared/crypto: the packet AEAD, the handshake HMAC, the Argon2id auth key and
-// the auth.key format. The known-answer vectors come from OpenSSL (Python's cryptography
+// Tests for shared/crypto: the packet AEAD, the Argon2id auth key and the auth.key format.
+// The handshake built on them is tested in test_handshake.cpp. The known-answer vectors come from OpenSSL (Python's cryptography
 // package), not from libsodium, so they check KalleSync's wire format against an
 // independent implementation.
 
 #include "crypto/crypto.hpp"
-#include "crypto/handshake.hpp"
 
 #include <gtest/gtest.h>
 
@@ -94,6 +93,21 @@ TEST(Packet, NonceIsCounterThenStreamLittleEndian) {
     EXPECT_EQ(Bytes(pkt.begin(), pkt.begin() + crypto::NONCE_SIZE), want);
 }
 
+TEST(Packet, NonceReadsBackCounterAndStream) {
+    Bytes pkt = encrypt(kAeadKey, kCounter, kStream, seq(0, 10));
+    uint64_t counter = 0;
+    uint32_t stream = 0;
+    ASSERT_TRUE(crypto::packet_nonce(pkt.data(), pkt.size(), counter, stream));
+    EXPECT_EQ(counter, kCounter);
+    EXPECT_EQ(stream, kStream);
+    EXPECT_FALSE(crypto::packet_nonce(pkt.data(), crypto::OVERHEAD - 1, counter, stream));
+
+    pkt = encrypt(kAeadKey, ~0ULL, 0xfffffffeu, {});
+    ASSERT_TRUE(crypto::packet_nonce(pkt.data(), pkt.size(), counter, stream));
+    EXPECT_EQ(counter, ~0ULL);
+    EXPECT_EQ(stream, 0xfffffffeu);
+}
+
 TEST(Packet, RoundTripsEverySizeAroundBlockEdges) {
     Bytes key(crypto::KEY_SIZE);
     crypto::gen_random(key.data(), key.size());
@@ -129,21 +143,6 @@ TEST(Packet, RejectsWrongKeyAndShortPackets) {
     uint8_t sink[1];
     for (size_t len = 0; len < crypto::OVERHEAD; len++)
         EXPECT_EQ(crypto::decrypt_packet(kAeadKey.data(), pkt.data(), len, sink), 0u);
-}
-
-// ---- Handshake HMAC ---------------------------------------------------------------------
-
-TEST(Handshake, ResponseIsHmacSha256OfChallenge) {
-    Bytes key = seq(0, crypto::KEY_SIZE), challenge = seq(32, crypto::CHALLENGE_SIZE);
-    const Bytes want = {
-        0x62, 0x21, 0x5d, 0xe7, 0xbd, 0xdc, 0xea, 0x7e, 0x2c, 0x40, 0x47, 0xff, 0x6b, 0xb9, 0x4f, 0x8d,
-        0x18, 0x26, 0x2f, 0xc8, 0xb3, 0xf3, 0x64, 0x81, 0x34, 0xbb, 0x7d, 0x44, 0x15, 0x8f, 0xf8, 0x4d};
-    Bytes resp(crypto::RESPONSE_SIZE);
-    crypto::compute_response(key.data(), challenge.data(), resp.data());
-    EXPECT_EQ(resp, want);
-    EXPECT_TRUE(crypto::verify_response(key.data(), challenge.data(), resp.data()));
-    resp[31] ^= 1;
-    EXPECT_FALSE(crypto::verify_response(key.data(), challenge.data(), resp.data()));
 }
 
 // ---- Argon2id auth key ------------------------------------------------------------------
@@ -199,38 +198,6 @@ TEST(AuthKeyFile, RefusesBadMagicAndCost) {
     bad = f;
     bad.kdf.memlimit = crypto::KDF_MEMLIMIT_MIN / 2;
     EXPECT_FALSE(crypto::auth_key_file_ok(bad));
-}
-
-// Both sides of the handshake in one process: Linux holds auth.key, Windows only the password.
-TEST(Handshake, WindowsPasswordMatchesLinuxKeyFile) {
-    crypto::AuthKeyFile file;
-    ASSERT_TRUE(crypto::make_auth_key_file("hunter2", file));
-
-    HandshakeChallenge chall;
-    crypto::gen_challenge(chall.challenge);
-    chall.kdf = file.kdf;
-
-    // Windows
-    uint8_t winKey[crypto::KEY_SIZE];
-    ASSERT_TRUE(crypto::derive_auth_key("hunter2", chall.kdf, winKey));
-    HandshakeResponse resp = {};
-    crypto::compute_response(winKey, chall.challenge, resp.response);
-    Bytes login = seq(9, sizeof(resp.login_enc) - crypto::OVERHEAD);
-    resp.login_enc_len = (uint16_t)crypto::encrypt_packet(winKey, 1234, 99, login.data(),
-                                                          login.size(), resp.login_enc);
-
-    // Linux
-    EXPECT_TRUE(crypto::verify_response(file.key, chall.challenge, resp.response));
-    Bytes out(login.size());
-    EXPECT_EQ(crypto::decrypt_packet(file.key, resp.login_enc, resp.login_enc_len, out.data()),
-              login.size());
-    EXPECT_EQ(out, login);
-
-    // Wrong password on Windows
-    uint8_t wrongKey[crypto::KEY_SIZE];
-    ASSERT_TRUE(crypto::derive_auth_key("hunter3", chall.kdf, wrongKey));
-    crypto::compute_response(wrongKey, chall.challenge, resp.response);
-    EXPECT_FALSE(crypto::verify_response(file.key, chall.challenge, resp.response));
 }
 
 }  // namespace

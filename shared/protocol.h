@@ -134,7 +134,8 @@ static_assert(sizeof(LoginResponse) == 2,   "LoginResponse wire size changed");
 
 enum LoginError : uint8_t {
     LE_NONE         = 0,
-    LE_BAD_CREDS    = 1,
-    LE_SESSION_FAIL = 2,
-    LE_TIMEOUT      = 3,
+    LE_BAD_CREDS    = 1,   // PAM refused the Linux username or password
+    LE_SESSION_FAIL = 2,   // no desktop session could be started, or the backend is stopping
+    LE_TIMEOUT      = 3,   // the desktop session didn't come up within 60 s
+    LE_NO_SCREEN    = 4,   // kmscap gave no screen size for 5 minutes; the backend exits
 };

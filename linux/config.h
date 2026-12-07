@@ -23,6 +23,7 @@ struct AppConfig {
     uint16_t handshakePortSend;
     ConfigToWin toWin;
     std::string authKeyPath;
+    std::string configPath;   // the settings file in use (--config or the default), for messages
 };
 
 extern const AppConfig* g_config;

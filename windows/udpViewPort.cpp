@@ -1,5 +1,6 @@
 #include "config.h"
 #include "threadStructures.h"
+#include "frame.h"
 #include <iostream>
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -21,38 +22,35 @@ static SOCKET g_sock = INVALID_SOCKET;
 
 void renderFrame(const std::vector<uint8_t>& rawFrame, int width, int height);
 
-struct FrameState {
-    std::vector<unsigned char> data;
-    std::vector<bool> chunk_received;
-    int width = 0;   // set by the frame's metadata packet
-    int height = 0;
-    int pixel_format = TJPF_RGBA;
-    uint32_t total_chunks = 0;
-    uint32_t received_chunks = 0;
-    bool metadata_received = false;
-};
-
-std::vector<FrameState> Frames(256);
+// Frames put back together from their chunks (shared/frame.h). Only the packet consumer
+// thread uses these.
+static frame::Assembler g_assembler;
+static uint64_t g_frameNext = 0;   // lowest frame counter still shown: older frames, and
+                                   // repeats of frames already shown, are dropped
 
 std::chrono::high_resolution_clock::time_point g_last_call;
 bool g_first_call = true;
 
-// Decrypt the assembled encrypted frame blob into JPEG bytes.
-// Returns empty vector if authentication fails.
-static std::vector<uint8_t> decryptFrame(const FrameState& f) {
-    if (f.data.size() <= crypto::OVERHEAD) return {};
-    size_t plain_size = f.data.size() - crypto::OVERHEAD;
-    std::vector<uint8_t> plain(plain_size);
-    size_t dec = crypto::decrypt_packet(
-        g_config->sessionKeys.captureKey,
-        f.data.data(), f.data.size(),
-        plain.data());
-    if (dec != plain_size) return {};  // auth tag failed
+// Decrypts an assembled frame into JPEG bytes. Empty if it fails to authenticate (forged, or
+// spoiled by a forged chunk), isn't a capture frame, or is older than a frame already shown.
+static std::vector<uint8_t> decryptFrame(const std::vector<uint8_t>& packet) {
+    uint64_t counter = 0;
+    uint32_t stream = 0;
+    if (packet.size() <= crypto::OVERHEAD ||
+        !crypto::packet_nonce(packet.data(), packet.size(), counter, stream) ||
+        stream != 0 || counter < g_frameNext)
+        return {};
+    std::vector<uint8_t> plain(packet.size() - crypto::OVERHEAD);
+    if (crypto::decrypt_packet(g_config->sessionKeys.captureKey, packet.data(), packet.size(),
+                               plain.data()) != plain.size())
+        return {};
+    g_frameNext = counter + 1;   // only an authentic frame moves the limit
     return plain;
 }
 
-std::vector<uint8_t> decompress_frame(const std::vector<uint8_t>& jpeg_data,
-                                       int width, int height, int pixel_format) {
+// JPEG -> BGRX pixels. The size comes from the JPEG, which was authenticated with the rest
+// of the frame.
+std::vector<uint8_t> decompress_frame(const std::vector<uint8_t>& jpeg_data, int& width, int& height) {
     auto now = std::chrono::high_resolution_clock::now();
     if (!g_first_call) {
         long long us = std::chrono::duration_cast<std::chrono::microseconds>(
@@ -64,13 +62,16 @@ std::vector<uint8_t> decompress_frame(const std::vector<uint8_t>& jpeg_data,
     g_last_call = now;
 
     std::vector<unsigned char> raw_data;
-    tjhandle decompressor = tjInitDecompress();
+    static tjhandle decompressor = tjInitDecompress();   // the consumer thread's, kept
     if (!decompressor) return raw_data;
 
-    int bytes_per_pixel = tjPixelSize[pixel_format];
-    int raw_size = width * height * bytes_per_pixel;
-    raw_data.resize(raw_size);
+    int subsamp = 0, colorspace = 0;
+    if (tjDecompressHeader3(decompressor, jpeg_data.data(), (unsigned long)jpeg_data.size(),
+                            &width, &height, &subsamp, &colorspace) != 0 ||
+        width <= 0 || height <= 0 || width > frame::MAX_SIDE || height > frame::MAX_SIDE)
+        return raw_data;
 
+    raw_data.resize((size_t)width * (size_t)height * tjPixelSize[TJPF_BGRX]);
     int ret = tjDecompress2(decompressor,
         jpeg_data.data(),
         (unsigned long)jpeg_data.size(),
@@ -78,7 +79,6 @@ std::vector<uint8_t> decompress_frame(const std::vector<uint8_t>& jpeg_data,
         width, 0, height,
         TJPF_BGRX, TJFLAG_FASTDCT);
 
-    tjDestroy(decompressor);
     if (ret != 0) raw_data.clear();
     return raw_data;
 }
@@ -92,85 +92,15 @@ IOCPAdapter iocp_adapter(&packet_ring);
 
 int framecount = 0;
 
-void resetFrame(uint32_t current_iteration) {
-    Frames[current_iteration].data.clear();
-    Frames[current_iteration].chunk_received.clear();
-    Frames[current_iteration].total_chunks = 0;
-    Frames[current_iteration].received_chunks = 0;
-    Frames[current_iteration].metadata_received = false;
-}
-
-// Called when all chunks + metadata for a frame are ready.
-// Decrypts then decompresses.
-static void processCompleteFrame(uint32_t iteration) {
-    FrameState& frame = Frames[iteration];
-    auto jpeg = decryptFrame(frame);
-    if (jpeg.empty()) {
-        resetFrame(iteration);
-        return;  // auth failed — drop frame
-    }
-    auto decompressed = decompress_frame(jpeg, frame.width, frame.height, frame.pixel_format);
-    if (!decompressed.empty()) {
-        renderFrame(decompressed, frame.width, frame.height);
-    }
-    resetFrame(iteration);
-}
-
+// One received datagram, in the consumer thread. A frame is drawn once its last chunk is in.
 void process_packet(const Packet& p) {
-    if (p.size < 1) return;
-    uint8_t packet_type = static_cast<uint8_t>(p.data[0]);
-
-    uint32_t current_iteration, chunk_index, total_chunks;
-    memcpy(&current_iteration, p.data.data() + 1, 4);
-    memcpy(&chunk_index,       p.data.data() + 5, 4);
-    memcpy(&total_chunks,      p.data.data() + 9, 4);
-
-    if (current_iteration >= Frames.size()) return;
-
-    if (packet_type == 1 && p.size == 17) {
-        // Metadata packet
-        int width, height, pixel_format;
-        memcpy(&current_iteration, p.data.data() + 1,  4);
-        memcpy(&width,             p.data.data() + 5,  4);
-        memcpy(&height,            p.data.data() + 9,  4);
-        memcpy(&pixel_format,      p.data.data() + 13, 4);
-        Frames[current_iteration].width            = width;
-        Frames[current_iteration].height           = height;
-        Frames[current_iteration].pixel_format     = pixel_format;
-        Frames[current_iteration].metadata_received = true;
-
-        if (Frames[current_iteration].received_chunks == Frames[current_iteration].total_chunks
-            && Frames[current_iteration].total_chunks > 0) {
-            processCompleteFrame(current_iteration);
-        }
-    }
-    else if (packet_type == 0 && p.size > 13) {
-        FrameState& frame = Frames[current_iteration];
-
-        if (frame.total_chunks == 0) {
-            frame.total_chunks = total_chunks;
-            frame.data.resize(total_chunks * 1400);
-            frame.chunk_received.resize(total_chunks, false);
-        }
-
-        if (chunk_index >= frame.chunk_received.size()) return;
-        if (frame.chunk_received[chunk_index]) return;
-
-        size_t chunk_size = p.size - 13;
-        size_t offset = chunk_index * 1400;
-        memcpy(frame.data.data() + offset, p.data.data() + 13, chunk_size);
-
-        frame.chunk_received[chunk_index] = true;
-        frame.received_chunks++;
-
-        if (chunk_index == total_chunks - 1) {
-            frame.data.resize(offset + chunk_size);
-        }
-
-        if (frame.received_chunks == total_chunks && frame.metadata_received) {
-            processCompleteFrame(current_iteration);
-        }
-    }
+    if (!g_assembler.add(reinterpret_cast<const uint8_t*>(p.data.data()), p.size, p.timestamp))
+        return;
+    const std::vector<uint8_t> jpeg = decryptFrame(g_assembler.frame());
+    if (jpeg.empty()) return;
+    int width = 0, height = 0;
+    const std::vector<uint8_t> pixels = decompress_frame(jpeg, width, height);
+    if (!pixels.empty()) renderFrame(pixels, width, height);
 }
 
 void ConsumePackets(int max_packets) {
@@ -228,6 +158,12 @@ int UdpVeiwPort() {
         closesocket(sock); CloseHandle(iocp); WSACleanup(); return 1;
     }
 
+    // Frames come from the Linux machine only: datagrams from any other address are dropped
+    // before they take room in the ring.
+    in_addr linuxAddr = {};
+    inet_pton(AF_INET, g_config->linuxIP, &linuxAddr);
+    const ULONG linuxIp = linuxAddr.S_un.S_addr;
+
     if (CreateIoCompletionPort((HANDLE)sock, iocp, 0, 0) == NULL) {
         cout << "Can't associate socket with IOCP: " << GetLastError() << endl;
         closesocket(sock); CloseHandle(iocp); WSACleanup(); return 1;
@@ -259,7 +195,7 @@ int UdpVeiwPort() {
     int num_threads = thread::hardware_concurrency();
     vector<thread> threads;
     for (int i = 0; i < num_threads; ++i) {
-        threads.emplace_back([iocp, sock]() {
+        threads.emplace_back([iocp, sock, linuxIp]() {
             while (true) {
                 DWORD bytes = 0;
                 ULONG_PTR key = 0;
@@ -275,7 +211,9 @@ int UdpVeiwPort() {
 
                 if (ov) {
                     PerIOData* data = CONTAINING_RECORD(ov, PerIOData, overlapped);
-                    iocp_adapter.on_packet_received(data->buffer, bytes, data->clientAddr);
+                    // A failed receive (result FALSE) holds no datagram, or a cut-off one.
+                    if (result && data->clientAddr.sin_addr.S_un.S_addr == linuxIp)
+                        iocp_adapter.on_packet_received(data->buffer, bytes, data->clientAddr);
 
                     ZeroMemory(&data->overlapped, sizeof(OVERLAPPED));
                     data->addrLen = sizeof(data->clientAddr);
